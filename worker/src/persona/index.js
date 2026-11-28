@@ -819,9 +819,11 @@ function queueTalk(p, state, extra = null, force = false) {
   }
   // aiqube (2026-11-28): every talk slot is a POV reaction skit -- the advice talks kept coming out
   // flat ("Freya talk is shitty bro"); a plain talk only when the skits run out.
-  if (isRoster(p) && !extra) {
+  // Lena too (pov_skits on her entry, same day): from the other end of the bank, so the two accounts
+  // don't post the same skit the same week.
+  if ((isRoster(p) || p.pov_skits) && !extra) {
     const used = new Set(state.pov_used || []);
-    const sk = POV_SKITS.find((s) => !used.has(s.label));
+    const sk = (isRoster(p) ? POV_SKITS : [...POV_SKITS].reverse()).find((s) => !used.has(s.label));
     if (sk) {
       state.pov_used = [...used, sk.label];
       state.talk_n = (state.talk_n || 0) + 1;

@@ -440,6 +440,9 @@ def _speech_prompt(b, line, scene="", react=""):
              "casually, dry and a little amused. " if react else random.choice(OPENERS) + " " if scene else "") +
             "The phone stays at arm's length the whole time, the same distance "
             "and framing from start to end, her head and shoulders in frame; it moves only very slightly with her hand. "
+            # 2026-11-28 "overacting... mouths foggy": every head move smeared her lips. Still and centred.
+            "Her head stays still and centred in the frame the whole time, never leaning toward the lens or tilting, "
+            "her eyes open and on the lens, her expressions small and natural like a real person talking. "
             f"{_voice_words(b)} She says: \"{line}\" " + ("She says it casually in a dry, deadpan, slightly amused tone, her face calm, the sentences"
             if react else "She talks at a normal conversational pace in a calm, even, "
             "matter-of-fact tone, like giving a friend a quick tip, the sentences") + " flowing one into the next with short "
@@ -501,7 +504,7 @@ def speak(char, studio, face, ref, line, work, slack=1.0, take=0, scene="", reac
     return voice, clip
 
 
-def _trim_ends(clip, dest, end=None, keep_start=False):
+def _trim_ends(clip, dest, end=None, keep_start=False, start=None):
     """The silence before her first word and after her last cut off, picture and sound
     together. Pauses INSIDE the line stay: cut out they made the clip jump at every one
     (2026-11-10, "a is defo better"). `end`: where her line is over (_line_end); anything
@@ -513,6 +516,9 @@ def _trim_ends(clip, dest, end=None, keep_start=False):
     en = [float(x) for x in re.findall(r"silence_end: ([\d.]+)", err)]
     sil = list(zip(st, en + [total] * (len(st) - len(en))))
     head = 0.0 if keep_start else next((max(0.0, b - 0.1) for a, b in sil if a <= 0.05), 0.0)
+    # Her first word heard by Whisper: never more than a breath before it (a POV's reaction: 1.2s).
+    if start is not None:
+        head = max(head, start - (1.2 if keep_start else 0.15), 0.0)
     tail = next((min(total, a + 0.6) for a, b in sil if b >= total - 0.05 and a > head), total)
     tail = min(tail, total)
     _ff("-ss", f"{head:.3f}", "-to", f"{tail:.3f}", "-i", clip, "-c:v", "libx264", "-crf", "16", "-c:a", "aac", dest)
@@ -676,6 +682,9 @@ def _line_end(voice, line):
         log(f"line-end check skipped: {e}")
         return float("inf")
     words = [(w, t) for w, t in words if w]
+    # Her first word, for the trim (2026-11-28: gym music under Freya's talk read as "not silence"
+    # and the clip opened on her waiting): kept on the function, per clip.
+    _line_end.start = words[0][1][0] if words and words[0][1][0] is not None else None
     if not want or not words:
         return None
     m = len(want)
@@ -747,15 +756,17 @@ def render(job, char, studio, work):
     # yell on some words; ~7 min a take, and TaoMate's 28 min are gone).
     takes = []
     react = (job.get("pov") or {}).get("react", "")
-    for k in range(max(1, int(config.env("PERSONA_TALK_TAKES", "2")))):
+    for k in range(max(1, int(config.env("PERSONA_TALK_TAKES", "3")))):
         voice, clip = speak(char, studio, face, ref, info["line"], work, take=k, scene=look["scene"][0], react=react)
         # Her last word must be in the voice (2026-11-05: it was sometimes cut): heard by
         # Whisper, and made again with more room once if it is missing.
         end = _line_end(voice, info["line"])
+        start = getattr(_line_end, "start", None)
         if end is None:
             log(f"{char.slug}: last word cut, speaking it again with more room")
             voice, clip = speak(char, studio, face, ref, info["line"], work, slack=1.35, take=k + 10, scene=look["scene"][0], react=react)
             end = _line_end(voice, info["line"])
+            start = getattr(_line_end, "start", None)
         if end is None and k:
             continue
         try:
@@ -764,12 +775,12 @@ def render(job, char, studio, work):
         except Exception as e:
             sc, why = None, f"unscored: {type(e).__name__}"
         log(f"{char.slug}: take {k + 1} mouth {why}")
-        takes.append((sc if sc is not None else 9.0, voice, clip, end))
+        takes.append((sc if sc is not None else 9.0, voice, clip, end, start))
     have = _done_with(studio, have)
-    _, voice, clip, end = min(takes, key=lambda t: t[0])
+    _, voice, clip, end, start = min(takes, key=lambda t: t[0])
     if end and end != float("inf"):
         log(f"{char.slug}: line ends at {end:.1f}s of {_duration(clip):.1f}s")
-    video = _trim_ends(clip, work / "talk.mp4", end=end if end and end != float("inf") else None, keep_start=bool(react))
+    video = _trim_ends(clip, work / "talk.mp4", end=end if end and end != float("inf") else None, keep_start=bool(react), start=start)
     r = {"video": str(video), "face": str(face), "info": info}
     (work / "render.json").write_text(json.dumps(r, ensure_ascii=False))
     return r
