@@ -278,7 +278,9 @@ def find_line(job, work):
     # Sources in their order (the account made for her topic first), most-viewed
     # first within each: mixed together, an off-topic 6.8M-view short won (2026-10-27).
     for src in job.get("sources") or []:
-        found = [c for c in _search(src) if c["id"] not in used and 8 <= (c["seconds"] or 30) <= 90]
+        # English only (2026-11-28: Freya's line came from a Russian short and said nothing).
+        found = [c for c in _search(src) if c["id"] not in used and 8 <= (c["seconds"] or 30) <= 90
+                 and not re.search(r"[\u0400-\u04ff\u0600-\u06ff\u0900-\u097f\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af]", c["title"] or "")]
         scored = []
         for c in sorted(found, key=lambda c: -c["views"])[:15]:
             s = _engagement(c)

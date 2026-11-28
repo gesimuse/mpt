@@ -817,8 +817,9 @@ function queueTalk(p, state, extra = null, force = false) {
     who = pool[(state.talk_rotation || 0) % pool.length];
     state.talk_rotation = (state.talk_rotation || 0) + 1;
   }
-  // aiqube (2026-11-28): 3 of its 5 talk slots a day are POV reaction skits, the other 2 talks.
-  if (isRoster(p) && !extra && ![1, 3].includes((state.talk_n || 0) % 5)) {
+  // aiqube (2026-11-28): every talk slot is a POV reaction skit -- the advice talks kept coming out
+  // flat ("Freya talk is shitty bro"); a plain talk only when the skits run out.
+  if (isRoster(p) && !extra) {
     const used = new Set(state.pov_used || []);
     const sk = POV_SKITS.find((s) => !used.has(s.label));
     if (sk) {
