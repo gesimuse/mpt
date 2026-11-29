@@ -236,7 +236,8 @@ async function queuePublish(env, p, state, cq, itemId) {
   // 🎭 recreates are built on other creators' footage and audio, which Instagram
   // treats as unoriginal: rationed to RECREATE_PER_WEEK so the feed stays mostly
   // original (chosen 2026-10-16).
-  if (known.recreate) {
+  // Only where she has Instagram (2026-11-29: it held back aiqube's remakes, which go to TikTok only).
+  if (known.recreate && acc.instagram) {
     const week = state.publish.filter((j) => j.recreate && Date.now() - (j.created || 0) < 7 * 86400 * 1000);
     const cap = Number(env.PERSONA_RECREATE_PER_WEEK || 2);
     if (week.length >= cap) {
