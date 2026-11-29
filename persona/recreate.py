@@ -222,7 +222,10 @@ def recreate(src, out_dir, seconds=None):
         # Viggle rebuilds the face from the original footage; her face goes back on
         # every frame (persona/faceswap.py), in its own process like the stages.
         swapped = out_dir / "swapped.mp4"
-        r = subprocess.run([sys.executable, "-m", "persona.faceswap", str(joined), str(swapped)], cwd=str(config.REPO))
+        # The original clip drives her mouth, so her lips follow the audio (Viggle's barely move).
+        drive = [str(clip)] if config.flag("PERSONA_RECREATE_LIPS", "1") else []
+        r = subprocess.run([sys.executable, "-m", "persona.faceswap", str(joined), str(swapped), *drive],
+                           cwd=str(config.REPO))
         if r.returncode == 0:
             joined = swapped
         else:

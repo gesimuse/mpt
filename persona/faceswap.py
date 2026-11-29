@@ -109,14 +109,47 @@ class Swapper:
         mask = cv2.dilate(white.astype(np.uint8), np.ones((5, 5), np.uint8))
         return cv2.GaussianBlur(mask.astype(np.float32), (0, 0), 1.0)[:, :, None]
 
-    def frame(self, img):
-        """(swapped frame, how front-on her face is 0..1) -- (img, 0.0) without a face."""
+    def _driven(self, img, face, drv):
+        """Her face with the mouth of the original clip's frame `drv` (2026-11-29: "the face
+        swaps are not really doing the lip sync"). Viggle redraws the face with an almost
+        still mouth, and inswapper keeps the expression of the face it swaps -- so the swap
+        reads the original frame (whose lips move with the audio) and is pasted onto Viggle's
+        face at Viggle's own position. None when the original frame has no face."""
+        from insightface.utils import face_align
+        cv2 = self.cv2
+        faces = self.app.get(drv)
+        if not faces:
+            return None
+        fake, _ = self.swap.get(drv, max(faces, key=_area), self.source, paste_back=False)
+        size = fake.shape[0]
+        crop, m = face_align.norm_crop2(img, face.kps, size)
+        # Viggle's light and colour on her face: mean and spread matched per channel.
+        c = slice(size // 4, size * 3 // 4)
+        f32, c32 = fake.astype(np.float32), crop.astype(np.float32)
+        fm, fs = f32[c, c].mean((0, 1)), f32[c, c].std((0, 1)) + 1e-3
+        cm, cs = c32[c, c].mean((0, 1)), c32[c, c].std((0, 1)) + 1e-3
+        fake = np.clip((f32 - fm) / fs * cs + cm, 0, 255)
+        inv = cv2.invertAffineTransform(m)
+        h, w = img.shape[:2]
+        back = cv2.warpAffine(fake, inv, (w, h), borderValue=0.0)
+        # Only the inside of the face, brows to chin: the crop's edges are the original
+        # girl's hair, cap and ears, which pasted as a square block (first test 2026-11-29).
+        inner = np.zeros((size, size), np.float32)
+        cv2.ellipse(inner, (size // 2, int(size * 0.6)), (int(size * 0.3), int(size * 0.36)), 0, 0, 360, 1.0, -1)
+        inner = cv2.GaussianBlur(inner, (0, 0), size * 0.04)
+        mask = cv2.warpAffine(inner, inv, (w, h), borderValue=0.0)[:, :, None]
+        return (back * mask + img.astype(np.float32) * (1 - mask)).astype(np.uint8)
+
+    def frame(self, img, drv=None):
+        """(swapped frame, how front-on her face is 0..1) -- (img, 0.0) without a face.
+        `drv`: the original clip's frame at the same moment, whose mouth she takes."""
         faces = self.app.get(img)
         if not faces:
             return img, 0.0
         face = max(faces, key=_area)
         orig = img
-        img = self.swap.get(img, face, self.source, paste_back=True)
+        driven = self._driven(img, face, drv) if drv is not None else None
+        img = driven if driven is not None else self.swap.get(img, face, self.source, paste_back=True)
         img = self._sharpen(img, face)  # the swap keeps the face where it was
         text = self._text_mask(orig)
         img = (orig * text + img * (1 - text)).astype(np.uint8)
@@ -213,7 +246,8 @@ def sharpen_video(src, out, blend=0.8):
     return Path(out)
 
 
-def video(src, out, char=None):
+def video(src, out, char=None, drive=None):
+    """`drive`: the original clip (same fps and frames as `src`), for her mouth."""
     from . import character
     slug = config.env("PERSONA_RECREATE_SLUG")
     char = char or (character.Character(slug) if slug else character.active())
@@ -225,11 +259,22 @@ def video(src, out, char=None):
         tmp = Path(tmp)
         subprocess.run(["ffmpeg", "-v", "error", "-i", str(src), "-q:v", "1", str(tmp / "%05d.png")], check=True)
         frames = sorted(tmp.glob("*.png"))
+        drv = []
+        if drive:
+            (tmp / "drive").mkdir()
+            subprocess.run(["ffmpeg", "-v", "error", "-i", str(drive), "-vf", f"fps={fps}", "-q:v", "1",
+                            str(tmp / "drive" / "%05d.png")], check=True)
+            drv = sorted((tmp / "drive").glob("*.png"))
+            log(f"mouth from the original: {len(drv)} frames for {len(frames)}")
         swapped_dir = tmp / "swapped"
         swapped_dir.mkdir()
         frontal = []
-        for f in frames:
-            img, front = sw.frame(cv2.imread(str(f)))
+        for i, f in enumerate(frames):
+            img = cv2.imread(str(f))
+            d = cv2.imread(str(drv[i])) if i < len(drv) else None
+            if d is not None and d.shape != img.shape:
+                d = cv2.resize(d, (img.shape[1], img.shape[0]))  # Viggle renders smaller than the clip
+            img, front = sw.frame(img, d)
             frontal.append(front)
             cv2.imwrite(str(swapped_dir / f.name), img)
         w = weights(frontal)
@@ -250,4 +295,4 @@ def video(src, out, char=None):
 
 if __name__ == "__main__":
     config.load_env()
-    print(video(sys.argv[1], sys.argv[2]))
+    print(video(sys.argv[1], sys.argv[2], drive=sys.argv[3] if len(sys.argv) > 3 else None))
