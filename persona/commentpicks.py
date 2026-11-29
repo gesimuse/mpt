@@ -12,7 +12,8 @@ import urllib.request
 from . import config, ttstats
 
 # Active, busy accounts (2026-11-28 check: median views / comments per video).
-ACCOUNTS = ["drewafualo", "jayshetty", "melrobbins", "jessicaos"]
+# 2026-11-29 "at least 5 a day": couples/lifestyle accounts with huge comment sections added.
+ACCOUNTS = ["drewafualo", "jayshetty", "melrobbins", "jessicaos", "nataliireynoldss", "notsophiesilva", "katebartlett"]
 
 
 def due(stamp):
@@ -25,22 +26,33 @@ def due(stamp):
     return now.tm_hour >= 8 and time.strftime("%Y%m%d", time.localtime(last)) != time.strftime("%Y%m%d", now)
 
 
-def picks(n=3, max_age_h=72):
+SENT = config.home() / "comment-picks-sent.json"
+
+
+def _sent():
+    try:
+        return set(json.loads(SENT.read_text()))
+    except (OSError, ValueError):
+        return set()
+
+
+def picks(n=5, max_age_h=72):
     """The n videos getting comments fastest, posted in the last 3 days: early enough
     that a new comment can still be seen near the top."""
-    now, cands = time.time(), []
+    now, cands, sent = time.time(), [], _sent()
     for h in config.env("PERSONA_COMMENT_ACCOUNTS", ",".join(ACCOUNTS)).split(","):
         for v in ttstats.videos(h.strip()):
             age = (now - v["ts"]) / 3600
-            if 1 <= age <= max_age_h and v["comments_n"] >= 20:
+            # Never the same video twice (2026-11-29: "we are repeating posts").
+            if 1 <= age <= max_age_h and v["comments_n"] >= 20 and v["id"] not in sent:
                 cands.append({**v, "account": h.strip(), "age_h": round(age, 1),
                               "url": f"https://www.tiktok.com/@{h.strip()}/video/{v['id']}",
                               "pace": v["comments_n"] / age})
     cands.sort(key=lambda c: -c["pace"])
-    out, seen = [], set()
-    for c in cands:  # one per account
-        if c["account"] not in seen:
-            seen.add(c["account"])
+    out, per = [], {}
+    for c in cands:  # at most two per account
+        if per.get(c["account"], 0) < 2:
+            per[c["account"]] = per.get(c["account"], 0) + 1
             out.append(c)
     return out[:n]
 
@@ -57,6 +69,7 @@ def run(log=print):
                                           "Content-Type": "application/json", "User-Agent": "mpt-persona-agent/1.0"})
     with urllib.request.urlopen(req, timeout=120) as r:
         log(f"comment picks: {len(vids)} sent -> {r.read()[:200]!r}")
+    SENT.write_text(json.dumps(sorted(_sent() | {v["id"] for v in vids})[-500:]))
 
 
 if __name__ == "__main__":

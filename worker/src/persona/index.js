@@ -1181,7 +1181,7 @@ async function commentPicks(request, env) {
   const p = await personas.get(env, slug || "mpt");
   if (!p?.chat_id || !videos?.length) return Response.json({ ok: false });
   const out = [];
-  for (const v of videos.slice(0, 3)) {
+  for (const v of videos.slice(0, 6)) {
     const prompt =
       `A TikTok by @${v.account} (${v.views} views, ${v.comments_n} comments) says:\n"${String(v.title).slice(0, 400)}"\n\n` +
       `Write 3 different comments a witty, confident young woman would leave under it. Each: 4-14 words, funny or ` +
