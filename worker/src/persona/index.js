@@ -828,7 +828,7 @@ function queueTalk(p, state, extra = null, force = false) {
     if (sk) {
       state.pov_used = [...used, sk.label];
       state.talk_n = (state.talk_n || 0) + 1;
-      state.queue.push({ id: `talk-${who}-${Date.now()}`, kind: "talk", character: who, topic: "pov skit", chat: p.chat_id,
+      state.queue.push({ id: `talk-${who}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, kind: "talk", character: who, topic: "pov skit", chat: p.chat_id,
                          local_only: true, bw: false, pov: { label: sk.label, react: sk.react },
                          given_line: sk.line, given_keywords: [], given_hook: "", given_desc: sk.label,
                          given_caption: `${sk.label} 😏 #pov #dating #relatable #aigenerated` });
@@ -843,7 +843,7 @@ function queueTalk(p, state, extra = null, force = false) {
   state.talk_n = (state.talk_n || 0) + 1;
   state.series_n = state.series_n || {};
   state.series_n[who] = (state.series_n[who] || 0) + 1;
-  state.queue[t.theme ? "unshift" : "push"]({ id: `talk-${who}-${Date.now()}`, kind: "talk", character: who, topic: t.topic, sources: t.sources,
+  state.queue[t.theme ? "unshift" : "push"]({ id: `talk-${who}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, kind: "talk", character: who, topic: t.topic, sources: t.sources,
                      chat: p.chat_id, local_only: true, bw: t.theme ? false : bw, ...(t.viral ? { viral: true } : {}),
                      ...(p.talk_cross && !isRoster(p) ? { cross: p.talk_cross } : {}),
                      ...(t.theme ? { theme: t.theme.key, theme_date: t.theme.date, look: t.theme.look } : {}),
