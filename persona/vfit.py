@@ -55,11 +55,12 @@ def social(path, log=print):
             frame = (f"scale={W}:{H}:force_original_aspect_ratio=decrease:flags=lanczos,"
                      f"pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=black")
         vf = frame + ",setsar=1" + (",fps=30" if i["fps"] < 23 else "")
-        # Video bitrate that keeps the file under the limit (audio 160k), capped at 8 Mbit/s.
-        kbps = 8000 if i["dur"] <= 0 else max(800, min(8000, int(LIMIT * 8 / i["dur"] / 1000 * 0.92) - 160))
+        # Video bitrate that keeps the file under the limit (audio 160k), up to 16 Mbit/s (2026-11-29: TikTok
+        # re-encodes what it gets, so it should get plenty).
+        kbps = 16000 if i["dur"] <= 0 else max(800, min(16000, int(LIMIT * 8 / i["dur"] / 1000 * 0.92) - 160))
         tmp = path.with_name(path.stem + "-vfit.mp4")
         subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", str(path), "-vf", vf,
-                        "-c:v", "libx264", "-preset", "medium", "-crf", "20",
+                        "-c:v", "libx264", "-preset", "slow", "-crf", "17",
                         "-maxrate", f"{kbps}k", "-bufsize", f"{kbps * 2}k", "-pix_fmt", "yuv420p",
                         *(["-c:a", "aac", "-b:a", "160k"] if i["audio"] else ["-an"]),
                         "-movflags", "+faststart", str(tmp)], check=True)

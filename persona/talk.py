@@ -637,9 +637,13 @@ def captions(video, keywords, work, dest, bw=False, hook="", label="", reply="",
     # Under Telegram's 20MB bot download limit, or Buffer can't fetch it from the
     # channel copy ("Video could not be read from its URL", 2026-10-29: grain at
     # crf 18 made a 20s talk too big): capped at 5 Mbit/s, ~13MB for 20s.
-    _ff("-i", video, "-vf", f"{grade}{zoom}unsharp=5:5:0.7,noise=alls=3:allf=t,ass={ass}", "-c:v", "libx264", "-crf", "20",
-        "-maxrate", "5M", "-bufsize", "10M", "-preset", "medium", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k",
-        "-movflags", "+faststart", dest)
+    # 2026-11-29 "the quality posted is very bad compared with Telegram": TikTok re-encodes what it gets.
+    # No grain (its encoder spent the bits on the noise, faces went to mush) and as many bits as the 18MB
+    # under Telegram's limit allow for the clip's length (a 10s skit ~14 Mbit/s, was a fixed 5).
+    kbps = max(5000, min(16000, int(18_000_000 * 8 / 1000 / max(_duration(video), 1.0)) - 300))
+    _ff("-i", video, "-vf", f"{grade}{zoom}unsharp=5:5:0.5,ass={ass}", "-c:v", "libx264", "-crf", "16",
+        "-maxrate", f"{kbps}k", "-bufsize", f"{kbps * 2}k", "-preset", "slow", "-profile:v", "high", "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", dest)
     return dest
 
 
