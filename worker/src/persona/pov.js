@@ -67,3 +67,42 @@ export const POV_SKITS = [
   ["POV: he says \"let me know if you need anything\" and means it", "gives a small smile", "Let you know? Okay. I need snacks and attention. Go."],
   ["POV: he asks her out a second time, properly", "raises her eyebrows slightly, impressed", "A second date, asked like a grown man? Yes. Obviously."],
 ].map(([label, react, line]) => ({ label, react: READ + react, line }));
+
+// ---------------------------------------------------------------- new skits, written by the Worker's AI
+// The 60 above run out in about a week at 8 a day (2026-11-29): when fewer than 10 are left the cron
+// asks for 15 more in their style, rated, the best kept. The model picks a MOOD; the reaction text comes
+// from the calm ones above, so faces stay small ("the faces are exagerated", 2026-11-28).
+const MOODS = {
+  smirk: "raises one eyebrow slightly", eyeroll: "then gives a tiny eye roll", unimpressed: "her face goes flat and unimpressed",
+  soft: "her face softens into a small smile", laugh: "gives a short quiet laugh through her nose",
+  surprised: "her eyebrows lift a little and a small smile starts", suspicious: "narrows her eyes slightly",
+  shy: "looks away for a second with a shy little smile", bored: "blinks slowly, bored", impressed: "raises her eyebrows slightly, impressed",
+};
+const MONEY = /\b(pay|pays|paying|paid|bill|check|split|money|wallet|tab|expensive|cheap|afford|rent|cash|venmo)\b/i;
+const SWEAR = /\b(fuck\w*|shit\w*|bullshit|damn|hell|ass|bitch\w*|piss\w*)\b/i;
+// TikTok pulls these (2026-11-29: the first AI batch had "he sends a dick pic").
+const EXPLICIT = /\b(dick|cock|pussy|nudes?|naked|sex|sexy|horny|boobs?|tits|porn|onlyfans|hookup|body count)\b/i;
+const TEXTSPEAK = /\b(wyd|lol|lmao|idk|tbh|ngl|smh|brb|omg|fr)\b/i;
+const norm = (t) => String(t).toLowerCase().replace(/[^a-z ]/g, "").replace(/\s+/g, " ").trim();
+
+export async function writeSkits(env, ask, have) {
+  const ex = [...POV_SKITS].sort(() => Math.random() - 0.5).slice(0, 14).map((s) => `${s.label} => "${s.line}"`).join("\n");
+  const prompt =
+    `Short TikTok POV skits: a confident young woman reads a man's message or move on her phone, reacts, then says ONE ` +
+    `short line to camera. Examples (tag => her line):\n${ex}\n\n` +
+    `Write 15 NEW ones in exactly this style, about texting, dating and what men do (good and bad). Rules: the tag starts ` +
+    `"POV:" and is under 60 characters, slang ok, NO swear words in the tag. Her line is 5-16 words, said out loud: ` +
+    `no text-speak like wyd/lol/idk, a swear word is ok in the line. Funny, dry, relatable; some warm ones where he does ` +
+    `something right. Nothing about money, paying or bills. Nothing already in the examples. For each give a mood, one of: ` +
+    `${Object.keys(MOODS).join(", ")}. Rate each 1-10 for how much a man watching would laugh and share it.\n` +
+    `Return JSON only: {"skits": [{"label": "POV: ...", "line": "...", "mood": "...", "score": 8}, ...]}`;
+  const out = await ask(prompt);
+  const seen = new Set(have.map(norm));
+  return (out.skits || []).filter((s) => {
+    const label = String(s.label || "").trim(), line = String(s.line || "").trim(), n = line.split(/\s+/).length;
+    return label.startsWith("POV:") && label.length <= 70 && !SWEAR.test(label) && n >= 5 && n <= 16 &&
+           !MONEY.test(label + " " + line) && !EXPLICIT.test(label + " " + line) && !TEXTSPEAK.test(line) && MOODS[s.mood] && Number(s.score) >= 7 &&
+           !seen.has(norm(label)) && seen.add(norm(label));
+  }).sort((a, b) => b.score - a.score).slice(0, 10)
+    .map((s) => ({ label: s.label.trim(), react: READ + MOODS[s.mood], line: s.line.trim(), ai: true }));
+}

@@ -30,7 +30,7 @@ import * as st from "./state.js";
 import * as scenes from "./scenes.js";
 import * as personas from "./personas.js";
 import * as social from "./social.js";
-import { POV_SKITS } from "./pov.js";
+import { POV_SKITS, writeSkits } from "./pov.js";
 import * as captions from "./captions.js";
 import * as tiktok from "./tiktok.js";
 import * as instagram from "./instagram.js";
@@ -824,7 +824,8 @@ function queueTalk(p, state, extra = null, force = false) {
   // don't post the same skit the same week.
   if ((isRoster(p) || p.pov_skits) && !extra) {
     const used = new Set(state.pov_used || []);
-    const sk = (isRoster(p) ? POV_SKITS : [...POV_SKITS].reverse()).find((s) => !used.has(s.label));
+    const bank = [...(isRoster(p) ? POV_SKITS : [...POV_SKITS].reverse()), ...(state.pov_gen || [])];
+    const sk = bank.find((s) => !used.has(s.label));
     if (sk) {
       state.pov_used = [...used, sk.label];
       state.talk_n = (state.talk_n || 0) + 1;
@@ -2032,6 +2033,12 @@ async function onAdmin(request, env) {
       const b = (await st.bible(env, who)) || { name: who };
       return Response.json(await scenes.writeShoot(env, b, await st.load(env, p.slug), n,
         { sexy: isRoster(p) ? true : p.style || "flirty", brief: u.searchParams.get("brief") || "" }));
+    }
+    if (what === "skits") {
+      // Preview of the AI skit writer (pov.js writeSkits), nothing saved.
+      const state = await st.load(env, p.slug);
+      return Response.json(await writeSkits(env, (prompt) => captions.ask(env, prompt, 2500, TALK_MODEL),
+                                            [...POV_SKITS, ...(state.pov_gen || [])].map((x) => x.label)));
     }
     if (what === "fbbackfill") {
       // Her Facebook Page filled with her 👍'd photos and videos (2026-10-30, a new
@@ -3599,6 +3606,23 @@ export async function onPersonaSchedule(event, env) {
         if ((p.talk_hours || []).includes(h) && m < 15) {
           const state = await st.load(env, p.slug);
           if (queueDayTalks(p, state, h)) await st.save(env, p.slug, state);
+        }
+        // New POV skits by the AI when fewer than 10 are left for her (pov.js writeSkits), at most once an hour.
+        if ((isRoster(p) || p.pov_skits) && m < 15) {
+          const state = await st.load(env, p.slug);
+          const used = new Set(state.pov_used || []);
+          const left = [...POV_SKITS, ...(state.pov_gen || [])].filter((x) => !used.has(x.label)).length;
+          if (left < 10) {
+            try {
+              const add = await writeSkits(env, (prompt) => captions.ask(env, prompt, 2500, TALK_MODEL),
+                                           [...POV_SKITS, ...(state.pov_gen || [])].map((x) => x.label));
+              state.pov_gen = [...(state.pov_gen || []), ...add].slice(-200);
+              await st.save(env, p.slug, state);
+              console.log(`${p.slug}: ${add.length} new POV skits written`);
+            } catch (e) {
+              console.error(`${p.slug} skit writer`, String(e).slice(0, 200));
+            }
+          }
         }
       } else if ((h === 2 && m >= 30) || (h === 3 && m < 30)) console.log(await render(env, p));
       else if (POST_HOURS.includes(h) && m < 15) console.log(await post(env, p, POST_HOURS.indexOf(h)));
