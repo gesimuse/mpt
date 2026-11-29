@@ -31,11 +31,6 @@ ASSETS = "https://github.com/facefusion/facefusion-assets/releases/download/mode
 # Her face against her averaged identity, front-on frames of a good recreate:
 # 0.6-0.8; Viggle's own faces (the original girl's): 0.05-0.3.
 LOOKS_LIKE_HER = 0.45
-# HyperSwap 1b (FaceFusion 3.3, 256px, ResearchRAIL licence): twice inswapper's 128px, the mouth
-# stays sharp (2026-11-29, remakes' lips looked smeared). Its crop: FaceFusion's arcface_128 template.
-SWAP_MODEL = "inswapper_128"
-ARCFACE_128 = np.array([[0.36167656, 0.40387734], [0.63696719, 0.40235469], [0.50019687, 0.56044219],
-                        [0.38710391, 0.72160547], [0.61507734, 0.72034453]], dtype=np.float32)
 FFHQ_512 = np.array([[192.98138, 239.94708], [318.90277, 240.19366], [256.63416, 314.01935],
                      [201.26117, 371.41043], [313.08905, 371.15118]], dtype=np.float32)
 
@@ -49,7 +44,7 @@ def _model(name):
     if not path.exists() or path.stat().st_size < 1_000_000:
         MODELS.mkdir(parents=True, exist_ok=True)
         log(f"downloading {name}")
-        urllib.request.urlretrieve((ASSETS.replace("3.0.0", "3.3.0") if name.startswith("hyperswap") else ASSETS) + name, path)
+        urllib.request.urlretrieve(ASSETS + name, path)
     return path
 
 
@@ -70,12 +65,7 @@ class Swapper:
         # frame, most of a recreate's swap time.
         self.app = FaceAnalysis(name="buffalo_l", providers=_providers(), allowed_modules=["detection", "recognition"])
         self.app.prepare(ctx_id=0 if "CUDAExecutionProvider" in _providers() else -1, det_size=(640, 640))
-        self.model = config.env("PERSONA_SWAP_MODEL", SWAP_MODEL)
-        if self.model.startswith("hyperswap"):
-            self.hyper = ort.InferenceSession(str(_model(f"{self.model}.onnx")), providers=_providers())
-        else:
-            self.hyper = None
-            self.swap = insightface.model_zoo.get_model(str(_model("inswapper_128.onnx")), providers=_providers())
+        self.swap = insightface.model_zoo.get_model(str(_model("inswapper_128.onnx")), providers=_providers())
         self.restore = ort.InferenceSession(str(_model("gfpgan_1.4.onnx")), providers=_providers())
         embs = []
         refs = sorted(char.refs_dir.glob("*.jpg")) + sorted((char.refs_dir / "sheet").glob("*.jpg"))
@@ -119,85 +109,14 @@ class Swapper:
         mask = cv2.dilate(white.astype(np.uint8), np.ones((5, 5), np.uint8))
         return cv2.GaussianBlur(mask.astype(np.float32), (0, 0), 1.0)[:, :, None]
 
-    def _hyperswap(self, img, face, src=None, src_face=None):
-        """HyperSwap: her identity on the face in `src` (its expression and mouth), pasted at
-        `face` in `img`. Without `src`, `img`'s own face. Pasted through the model's own face
-        mask; when driven from another frame, only the inside of the face (brows to chin)."""
-        cv2 = self.cv2
-        size = 256
-        src, src_face = (img, face) if src is None else (src, src_face)
-        ms = cv2.estimateAffinePartial2D(src_face.kps.astype(np.float32), ARCFACE_128 * size, method=cv2.LMEDS)[0]
-        crop = cv2.warpAffine(src, ms, (size, size), borderMode=cv2.BORDER_REPLICATE)
-        x = ((crop[:, :, ::-1].astype(np.float32) / 255.0 - 0.5) / 0.5).transpose(2, 0, 1)[None]
-        out, mask = self.hyper.run(None, {"source": self.source.normed_embedding.reshape(1, -1).astype(np.float32),
-                                          "target": x})
-        fake = ((out[0].transpose(1, 2, 0) * 0.5 + 0.5).clip(0, 1)[:, :, ::-1] * 255).astype(np.float32)
-        mask = mask[0, 0].clip(0, 1).astype(np.float32)
-        mt = cv2.estimateAffinePartial2D(face.kps.astype(np.float32), ARCFACE_128 * size, method=cv2.LMEDS)[0]
-        if src is not img:
-            tcrop = cv2.warpAffine(img, mt, (size, size), borderMode=cv2.BORDER_REPLICATE).astype(np.float32)
-            c = slice(size // 4, size * 3 // 4)  # the target's light and colour
-            fm, fs = fake[c, c].mean((0, 1)), fake[c, c].std((0, 1)) + 1e-3
-            cm, cs = tcrop[c, c].mean((0, 1)), tcrop[c, c].std((0, 1)) + 1e-3
-            fake = np.clip((fake - fm) / fs * cs + cm, 0, 255)
-            inner = np.zeros((size, size), np.float32)
-            cv2.ellipse(inner, (size // 2, int(size * 0.6)), (int(size * 0.3), int(size * 0.36)), 0, 0, 360, 1.0, -1)
-            mask = np.minimum(mask, inner)
-        mask = cv2.GaussianBlur(mask, (0, 0), size * 0.02)
-        inv = cv2.invertAffineTransform(mt)
-        h, w = img.shape[:2]
-        back = cv2.warpAffine(fake, inv, (w, h), borderValue=0.0)
-        alpha = cv2.warpAffine(mask, inv, (w, h), borderValue=0.0)[:, :, None]
-        return (back * alpha + img.astype(np.float32) * (1 - alpha)).astype(np.uint8)
-
-    def _driven(self, img, face, drv):
-        """Her face with the mouth of the original clip's frame `drv` (2026-11-29: "the face
-        swaps are not really doing the lip sync"). Viggle redraws the face with an almost
-        still mouth, and inswapper keeps the expression of the face it swaps -- so the swap
-        reads the original frame (whose lips move with the audio) and is pasted onto Viggle's
-        face at Viggle's own position. None when the original frame has no face."""
-        from insightface.utils import face_align
-        cv2 = self.cv2
-        faces = self.app.get(drv)
-        if not faces:
-            return None
-        if self.hyper is not None:
-            return self._hyperswap(img, face, drv, max(faces, key=_area))
-        fake, _ = self.swap.get(drv, max(faces, key=_area), self.source, paste_back=False)
-        size = fake.shape[0]
-        crop, m = face_align.norm_crop2(img, face.kps, size)
-        # Viggle's light and colour on her face: mean and spread matched per channel.
-        c = slice(size // 4, size * 3 // 4)
-        f32, c32 = fake.astype(np.float32), crop.astype(np.float32)
-        fm, fs = f32[c, c].mean((0, 1)), f32[c, c].std((0, 1)) + 1e-3
-        cm, cs = c32[c, c].mean((0, 1)), c32[c, c].std((0, 1)) + 1e-3
-        fake = np.clip((f32 - fm) / fs * cs + cm, 0, 255)
-        inv = cv2.invertAffineTransform(m)
-        h, w = img.shape[:2]
-        back = cv2.warpAffine(fake, inv, (w, h), borderValue=0.0)
-        # Only the inside of the face, brows to chin: the crop's edges are the original
-        # girl's hair, cap and ears, which pasted as a square block (first test 2026-11-29).
-        inner = np.zeros((size, size), np.float32)
-        cv2.ellipse(inner, (size // 2, int(size * 0.6)), (int(size * 0.3), int(size * 0.36)), 0, 0, 360, 1.0, -1)
-        inner = cv2.GaussianBlur(inner, (0, 0), size * 0.04)
-        mask = cv2.warpAffine(inner, inv, (w, h), borderValue=0.0)[:, :, None]
-        return (back * mask + img.astype(np.float32) * (1 - mask)).astype(np.uint8)
-
-    def frame(self, img, drv=None):
-        """(swapped frame, how front-on her face is 0..1) -- (img, 0.0) without a face.
-        `drv`: the original clip's frame at the same moment, whose mouth she takes."""
+    def frame(self, img):
+        """(swapped frame, how front-on her face is 0..1) -- (img, 0.0) without a face."""
         faces = self.app.get(img)
         if not faces:
             return img, 0.0
         face = max(faces, key=_area)
         orig = img
-        driven = self._driven(img, face, drv) if drv is not None else None
-        if driven is not None:
-            img = driven
-        elif self.hyper is not None:
-            img = self._hyperswap(img, face)
-        else:
-            img = self.swap.get(img, face, self.source, paste_back=True)
+        img = self.swap.get(img, face, self.source, paste_back=True)
         img = self._sharpen(img, face)  # the swap keeps the face where it was
         text = self._text_mask(orig)
         img = (orig * text + img * (1 - text)).astype(np.uint8)
@@ -294,8 +213,7 @@ def sharpen_video(src, out, blend=0.8):
     return Path(out)
 
 
-def video(src, out, char=None, drive=None):
-    """`drive`: the original clip (same fps and frames as `src`), for her mouth."""
+def video(src, out, char=None):
     from . import character
     slug = config.env("PERSONA_RECREATE_SLUG")
     char = char or (character.Character(slug) if slug else character.active())
@@ -307,22 +225,11 @@ def video(src, out, char=None, drive=None):
         tmp = Path(tmp)
         subprocess.run(["ffmpeg", "-v", "error", "-i", str(src), "-q:v", "1", str(tmp / "%05d.png")], check=True)
         frames = sorted(tmp.glob("*.png"))
-        drv = []
-        if drive:
-            (tmp / "drive").mkdir()
-            subprocess.run(["ffmpeg", "-v", "error", "-i", str(drive), "-vf", f"fps={fps}", "-q:v", "1",
-                            str(tmp / "drive" / "%05d.png")], check=True)
-            drv = sorted((tmp / "drive").glob("*.png"))
-            log(f"mouth from the original: {len(drv)} frames for {len(frames)}")
         swapped_dir = tmp / "swapped"
         swapped_dir.mkdir()
         frontal = []
-        for i, f in enumerate(frames):
-            img = cv2.imread(str(f))
-            d = cv2.imread(str(drv[i])) if i < len(drv) else None
-            if d is not None and d.shape != img.shape:
-                d = cv2.resize(d, (img.shape[1], img.shape[0]))  # Viggle renders smaller than the clip
-            img, front = sw.frame(img, d)
+        for f in frames:
+            img, front = sw.frame(cv2.imread(str(f)))
             frontal.append(front)
             cv2.imwrite(str(swapped_dir / f.name), img)
         w = weights(frontal)
@@ -343,4 +250,4 @@ def video(src, out, char=None, drive=None):
 
 if __name__ == "__main__":
     config.load_env()
-    print(video(sys.argv[1], sys.argv[2], drive=sys.argv[3] if len(sys.argv) > 3 else None))
+    print(video(sys.argv[1], sys.argv[2]))

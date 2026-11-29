@@ -139,14 +139,6 @@ def _stage_edit(work):
                   "facial expression, eye direction, eyelids and mouth shape, clothing, camera framing, background and "
                   "lighting, and keep image 1's hair exactly as it is -- the same colour, length and style, all of it; "
                   "only her face and body become the woman from image 2.")
-    outfit = config.env("PERSONA_RECREATE_OUTFIT", "")
-    if outfit:
-        # Faceless remakes (2026-11-29): a real rear-view clip, her hair and her own top,
-        # so it is her look on real footage, not the creator's outfit copied.
-        prompt = ("Replace the woman in image 1 with the woman from image 2, seen from behind exactly as in image 1. "
-                  "Keep image 1's exact pose, hand positions, body angle, camera framing, background and lighting. "
-                  f"Her hair is the hair of the woman from image 2, worn loose and fully visible. She now wears {outfit}; "
-                  f"everything else she wears stays as in image 1 ({char.bible.get('identity', '')}).")
     for first in sorted(work.glob("shot*-first.jpg")):
         stem = first.name.replace("-first.jpg", "-persona")
         s = eng.build_settings(model, prompt=prompt, image_refs=[str(first), str(front)],
@@ -230,10 +222,7 @@ def recreate(src, out_dir, seconds=None):
         # Viggle rebuilds the face from the original footage; her face goes back on
         # every frame (persona/faceswap.py), in its own process like the stages.
         swapped = out_dir / "swapped.mp4"
-        # The original clip drives her mouth, so her lips follow the audio (Viggle's barely move).
-        drive = [str(clip)] if config.flag("PERSONA_RECREATE_LIPS", "0") else []
-        r = subprocess.run([sys.executable, "-m", "persona.faceswap", str(joined), str(swapped), *drive],
-                           cwd=str(config.REPO))
+        r = subprocess.run([sys.executable, "-m", "persona.faceswap", str(joined), str(swapped)], cwd=str(config.REPO))
         if r.returncode == 0:
             joined = swapped
         else:
