@@ -97,25 +97,27 @@ def candidates(max_age_d=21):
 
 
 def _faces_ok(clip, n=8):
-    """One woman's face, big enough, in at least 3/4 of n frames across the clip."""
+    """One woman's face, big enough, in at least 3/4 of n frames across the clip. Frames come
+    from ffmpeg: OpenCV couldn't seek in TikTok's downloads (2026-12-01: every clip read as
+    faceless)."""
+    import tempfile
     import cv2
     from . import faceid
     app = faceid._app()
     if app is None:
         return True
     from .recreate import _probe
-    dur, good = _probe(clip), 0
-    for i in range(n):
-        cap = cv2.VideoCapture(str(clip))
-        cap.set(cv2.CAP_PROP_POS_MSEC, 1000 * dur * (i + 0.5) / n)
-        ok, img = cap.read()
-        cap.release()
-        if not ok:
-            continue
-        faces = [f for f in app.get(img) if (f.bbox[2] - f.bbox[0]) >= 0.12 * img.shape[1]]
-        if len(faces) == 1 and getattr(faces[0], "sex", "F") == "F":
-            good += 1
-    return good >= 0.75 * n
+    dur, good = _probe(clip) or 10, 0
+    with tempfile.TemporaryDirectory() as tmp:
+        subprocess.run(["ffmpeg", "-v", "error", "-i", str(clip), "-vf", f"fps={n / dur:.4f}", "-frames:v", str(n),
+                        f"{tmp}/%02d.jpg"], check=True)
+        frames = sorted(Path(tmp).glob("*.jpg"))
+        for f in frames:
+            img = cv2.imread(str(f))
+            faces = [x for x in app.get(img) if (x.bbox[2] - x.bbox[0]) >= 0.12 * img.shape[1]] if img is not None else []
+            if len(faces) == 1 and getattr(faces[0], "sex", "F") == "F":
+                good += 1
+    return bool(frames) and good >= 0.75 * len(frames)
 
 
 def _speech(clip):
