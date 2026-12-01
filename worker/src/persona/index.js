@@ -88,6 +88,7 @@ function remember(state, item, sent) {
                            scene: item.scene || {}, caption: item.caption || "",
                            audio: !!item.audio, recreate: !!item.recreate,
                            ...(item.parent ? { parent: item.parent } : {}), ...(item.source ? { source: item.source } : {}),
+                           ...(item.talk_remake ? { talk_remake: true, line: item.line || "", source_desc: item.source_desc || "" } : {}),
                            file_id: media?.file_id || state.items[item.id]?.file_id || "",
                            ...(sent?.message_id ? { message_id: sent.message_id } : state.items[item.id]?.message_id ? { message_id: state.items[item.id].message_id } : {}),
                            character: item.character || state.items[item.id]?.character || undefined };
@@ -281,6 +282,8 @@ async function queuePublish(env, p, state, cq, itemId) {
     created: Date.now(), due: social.accounts(p).instagram && !story && !silent && !dayOf ? nextSlot(env, state) : Date.now() + AUTO_WAIT_MS,
     recreate: !!known.recreate, story,
     ...(known.talk ? { talk: true, bw: !!known.bw, tt_due: dayOf ? Date.now() + AUTO_WAIT_MS : nextTalkSlot(env, state) } : {}),
+    // A viral talk remake is spaced on TikTok like a talk (tt_due is read for talk jobs only).
+    ...(known.talk_remake ? { talk: true, tt_due: nextTalkSlot(env, state) } : {}),
     file_id: fileId, audio: !!known.audio || !!known.recreate || !!known.talk,
     posts, caption: posts.instagram.text,
     chat, message_id: msg.message_id, base: (msg.caption ?? fwdCaption ?? "").split("\n\n━━")[0],
@@ -600,6 +603,67 @@ function queueVideo(state, itemId, msg, fileId, motion) {
                      chat: msg.chat.id, message_id: msg.message_id });
 }
 
+// ------------------------------------------------------- 🎭 viral talk remake accounts
+/**
+ * The TikTok accounts persona/remakepicks.py looks through for viral talking clips (2026-12-01,
+ * the user: "an easy way to add accounts i find from telegram"). In either channel:
+ *   add @handle  /  watch @handle  /  a TikTok profile link  /  "add <any TikTok video link>"
+ *   remove @handle   ·   accounts   (the list)
+ * Kept per channel in state.remake_accounts; the laptop takes all channels' lists together.
+ */
+const HANDLE = /^[a-z0-9._]{2,24}$/i;
+
+async function tiktokHandle(text) {
+  const at = /tiktok\.com\/@([\w.]+)/i.exec(text);
+  if (at) return at[1];
+  const short = /https?:\/\/(?:vm|vt)\.tiktok\.com\/\S+/i.exec(text);
+  if (short) {
+    // A share link: its redirect names the account.
+    const r = await fetch(short[0], { redirect: "manual" }).catch(() => null);
+    const m = /tiktok\.com\/@([\w.]+)/i.exec(r?.headers.get("location") || "");
+    if (m) return m[1];
+  }
+  const bare = /@([\w.]+)/.exec(text) || /^\s*(?:add|watch|remove|unwatch)\s+([\w.]+)\s*$/i.exec(text);
+  return bare ? bare[1] : "";
+}
+
+async function onAccountsRequest(env, p, post, state) {
+  const text = (post.text || "").trim();
+  if (!text || post.reply_to_message) return false;
+  const reply = (t) => tg(env, "sendMessage", { chat_id: post.chat.id, reply_to_message_id: post.message_id, text: t });
+  const list = state.remake_accounts || [];
+  if (/^accounts\??$/i.test(text)) {
+    await reply(list.length ? `🎭 Accounts checked for viral talks to remake (${list.length}):\n${list.map((h) => `@${h}`).join("\n")}\n\nAdd: "add @name" or send a profile link. Remove: "remove @name".`
+                            : `🎭 No accounts added in this channel yet. Send "add @name" or a TikTok profile link.`);
+    return false;
+  }
+  const remove = /^(?:remove|unwatch)\b/i.test(text);
+  const add = /^(?:add|watch)\b/i.test(text);
+  // A bare profile link adds it; a video link only with "add" (a video link alone is a 🎭 recreate).
+  const profileOnly = /^https?:\/\/(?:www\.|m\.)?tiktok\.com\/@[\w.]+\/?(?:\?\S*)?$/i.test(text);
+  if (!remove && !add && !profileOnly) return false;
+  const h = (await tiktokHandle(text)).toLowerCase();
+  if (!HANDLE.test(h)) {
+    await reply(`Couldn't read a TikTok account in that. Send "add @name" or the profile link.`);
+    return false;
+  }
+  if (remove) {
+    state.remake_accounts = list.filter((x) => x !== h);
+    await reply(list.includes(h) ? `🗑 @${h} removed (${state.remake_accounts.length} left).` : `@${h} wasn't on the list.`);
+    return list.includes(h);
+  }
+  if (list.includes(h)) { await reply(`@${h} is already on the list (${list.length}).`); return false; }
+  state.remake_accounts = [...list, h];
+  await reply(`✅ @${h} added (${state.remake_accounts.length} accounts). Its talking clips that go viral get remade with the girls; it's checked at every talk slot.`);
+  return true;
+}
+
+async function remakeAccounts(env) {
+  const all = new Set();
+  for (const p of await personas.list(env)) for (const h of (await st.load(env, p.slug)).remake_accounts || []) all.add(h);
+  return Response.json({ accounts: [...all] });
+}
+
 // ------------------------------------------------------------------ 🎙 talks
 /**
  * Talking videos (2026-10-27): each girl talks about one topic on a podcast set,
@@ -807,16 +871,27 @@ function queueDayTalks(p, state, hour = null) {
   return n;
 }
 
+const TALK_REMAKES = true;
+
 function queueTalk(p, state, extra = null, force = false) {
   // The laptop was off: don't pile up a day's worth (one asked for in the channel always goes).
   // Lena's day theme goes first and always (posted that same day); the rest wait their turn.
   const t0 = !isRoster(p) && !extra && p.talk_any !== false ? lenaTopic(state) : null;
-  if (!extra && !force && !t0?.theme && state.queue.filter((q) => q.kind === "talk").length >= 3) return `${p.slug}: talks already waiting`;
+  if (!extra && !force && !t0?.theme && state.queue.filter((q) => q.kind === "talk" || q.talk_remake).length >= 3) return `${p.slug}: talks already waiting`;
   let who = extra?.who || p.slug;
   if (isRoster(p) && !extra?.who) {
     const pool = (p.talkers?.length ? p.talkers : p.characters);
     who = pool[(state.talk_rotation || 0) % pool.length];
     state.talk_rotation = (state.talk_rotation || 0) + 1;
+  }
+  // 2026-12-01, the user on the talks: "the video gen is good.. but the actual content is not". Every
+  // talk slot is now a remake of a real girl's viral talking TikTok, found by the laptop
+  // (persona/remakepicks.py) and redone with her by Viggle Remake (persona/recreate.py).
+  if (TALK_REMAKES && !t0?.theme && !extra) {
+    state.talk_n = (state.talk_n || 0) + 1;
+    state.queue.push({ id: `rem-${who}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, kind: "recreate", auto: true,
+                       talk_remake: true, character: who, seconds: 14, chat: p.chat_id, local_only: true });
+    return `${p.slug}: 🎭 viral talk remake queued for ${who}`;
   }
   // aiqube (2026-11-28): every talk slot is a POV reaction skit -- the advice talks kept coming out
   // flat ("Freya talk is shitty bro"); a plain talk only when the skits run out.
@@ -1806,6 +1881,7 @@ async function handleUpdates(env, updates, origin) {
         else if (post && isRoster(p) && (await onPrivateRequest(env, p, post, state))) changed = true;
         else if (post && isRoster(p) && (await onBuildRequest(env, p, post, state))) changed = true;
         else if (post && (await onMakeRequest(env, p, post, state))) changed = true;
+        else if (post && (await onAccountsRequest(env, p, post, state))) changed = true;
         else if (post && (await onTalkRequest(env, p, post, state))) changed = true;
         else if (post && (await onRecreateRequest(env, post, state, p))) changed = true;
         // A photo uploaded into her channel (not by the bot): 🖼 a carousel of it.
@@ -2201,6 +2277,7 @@ async function onAdmin(request, env) {
   if (u.pathname === "/persona/admin/laptop/talkline" && request.method === "POST") return talkLine(request, env);
   if (u.pathname === "/persona/admin/laptop/stats" && request.method === "POST") return laptopStats(request, env);
   if (u.pathname === "/persona/admin/laptop/commentpicks" && request.method === "POST") return commentPicks(request, env);
+  if (u.pathname === "/persona/admin/laptop/remakeaccounts") return remakeAccounts(env);
   return new Response("not found", { status: 404 });
 }
 
@@ -2393,11 +2470,13 @@ function resultMessage(b, r, item) {
   }
   // No viral clip found: nothing in the channel, the next talk tries again (2026-11-24).
   if (!r.ok && r.talk && /no usable viral clip|no line for the Part 2/.test(String(r.reason))) return { kind: "none" };
+  if (!r.ok && r.recreate && /no viral talking clip/.test(String(r.reason))) return { kind: "none" };
   if (!r.ok && r.talk) {
     return { kind: "text", chat: r.chat, replyTo: r.message_id, text: `❌ 🎙 Talk failed: ${String(r.reason).slice(0, 300)}` };
   }
   if (r.ok) {
-    const cap = r.recreate ? `🎭 ${b.name} · recreated${faceLine(item?.face)}` : `🎬 ${b.name}\n${(r.motion || "").slice(0, 300)}`;
+    const cap = r.recreate ? `🎭 ${b.name} · ${item?.talk_remake ? `viral talk remake\n“${String(item.line || "").slice(0, 400)}”\n${item.source || ""}` : `recreated${faceLine(item?.face)}`}`
+      : `🎬 ${b.name}\n${(r.motion || "").slice(0, 300)}`;
     return { kind: "video", chat: r.chat, replyTo: r.message_id, caption: `${cap}\n#${r.id}`,
              buttons: kb([[["👍", `pv:up:${r.id}`], ["👎", `pv:dn:${r.id}`], ["🔁 Redo", `pv:vredo:${r.id}`]]]) };
   }
@@ -2774,6 +2853,7 @@ async function jobPayload(env, origin, state, batch) {
                   character: q.character, chat: q.chat, message_id: q.message_id });
     } else if (q.kind === "recreate") {
       jobs.push({ id: q.id, kind: "recreate", url: q.url, seconds: q.seconds, chat: q.chat, message_id: q.message_id,
+                  ...(q.auto ? { auto: true } : {}),
                   video_url: q.file_id ? await fileLink(env, origin, q.file_id) : "",
                   ...(q.character ? { character: q.character } : {}), ...(q.fit ? { fit: q.fit } : {}) });
     } else {

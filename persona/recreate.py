@@ -19,6 +19,13 @@ Steps 2 and 3 run in separate processes: Qwen-Image and the 20B Viggle model do
 not fit in 30GB of RAM together (the first attempt was OOM-killed), and neither
 do they on Kaggle.
 
+Since 2026-12-01 (PERSONA_RECREATE_REMAKE, default on) step 3 is Viggle Remake
+(viggle_remake in ~/apps/Wan2GP-new) instead: it redraws the whole clip from the
+source and one edited frame pinned at its own position, so her mouth follows the
+original's speech (Viggle-Animate kept it near-still). The edit strips the clip's
+hair and her head is scaled to fit the body on that frame; no face swap after
+(it softened the mouth). ~75 min for 13s on the laptop. The user: "the best so far".
+
 Use it for trends and dances with one person in the frame. It replaces the
 person entirely (no real person's likeness is kept), but the background, moves
 and audio are the original creator's.
@@ -74,7 +81,7 @@ def shots(clip, seconds, threshold=0.3, min_len=0.6):
     return list(zip(bounds[:-1], bounds[1:]))
 
 
-def best_frame(shot, dest, step=0.25):
+def best_frame(shot, dest, step=0.25, with_index=False):
     """The shot's clearest front-facing frame, as the reference Viggle copies her
     look from (any frame of the shot can be the reference). The first frame was
     used before; in a clip that opens mid eye-roll her eyes swirled while Viggle
@@ -87,7 +94,7 @@ def best_frame(shot, dest, step=0.25):
     except Exception:
         app = None
     if app is None:
-        return first_frame(shot, dest)
+        return (first_frame(shot, dest), 1) if with_index else first_frame(shot, dest)
     import cv2
     best, best_score = None, -1.0
     with tempfile.TemporaryDirectory() as tmp:
@@ -108,11 +115,12 @@ def best_frame(shot, dest, step=0.25):
             if score > best_score:
                 best, best_score = f, score
         if best is None:
-            return first_frame(shot, dest)
+            return (first_frame(shot, dest), 1) if with_index else first_frame(shot, dest)
         import shutil
         shutil.copyfile(best, dest)
     log(f"{Path(shot).name}: reference frame {best.name} (score {best_score:.0f})")
-    return dest
+    # 1-based frame number of that moment at 24fps (frames sampled every `step` s)
+    return (dest, round((int(best.stem) - 1) * step * 24) + 1) if with_index else dest
 
 
 def _char():
@@ -139,6 +147,15 @@ def _stage_edit(work):
                   "facial expression, eye direction, eyelids and mouth shape, clothing, camera framing, background and "
                   "lighting, and keep image 1's hair exactly as it is -- the same colour, length and style, all of it; "
                   "only her face and body become the woman from image 2.")
+    elif remake():
+        # Remake keeps whatever hair the edited frame has, so the clip's own hair has to
+        # go in the edit (2026-12-01: leftover long curls beside her bob otherwise).
+        prompt = ("Replace the woman in image 1 with the woman from image 2. Keep image 1's exact pose, hand positions, "
+                  "facial expression, eye direction and mouth shape, her clothing and jewellery, camera framing, background "
+                  "and lighting. Her face, her hair and her body become the woman from image 2, with her head full size and "
+                  "in natural proportion to her shoulders. Her own hairstyle from image 2 is her only hair: her neck, "
+                  "shoulders and top are fully visible around it, with the top and the background visible wherever image 1's "
+                  f"hair was. ({char.bible.get('identity', '')})")
     for first in sorted(work.glob("shot*-first.jpg")):
         stem = first.name.replace("-first.jpg", "-persona")
         s = eng.build_settings(model, prompt=prompt, image_refs=[str(first), str(front)],
@@ -146,6 +163,30 @@ def _stage_edit(work):
                                seed=-1)
         out = eng.run(s, work, stem)[0]
         log(f"{first.name}: {out.name}")
+        if remake():
+            _scale_head(out, float(config.env("PERSONA_REMAKE_HEAD", "1.15")))
+
+
+def remake():
+    return config.flag("PERSONA_RECREATE_REMAKE", "1")
+
+
+def _scale_head(img, scale):
+    """Her head x`scale` on the edited frame, before Remake carries it through the clip
+    (2026-12-01: with the clip's hair gone her head read small for the body; 1.15 was
+    the one the user picked). persona.headscale works on videos: a 1s loop, frame 1 back."""
+    if scale == 1:
+        return
+    loop, big = img.with_name(img.stem + "-loop.mp4"), img.with_name(img.stem + "-head.mp4")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-loop", "1", "-i", str(img), "-t", "1", "-r", "24",
+                    "-c:v", "libx264", "-crf", "12", "-pix_fmt", "yuv420p", str(loop)], check=True)
+    r = subprocess.run([sys.executable, "-m", "persona.headscale", str(loop), str(big), "--scale", str(scale)],
+                       cwd=str(config.REPO))
+    if r.returncode == 0 and big.exists():
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(big), "-frames:v", "1", "-q:v", "2", str(img)], check=True)
+        log(f"{img.name}: head x{scale}")
+    else:
+        log(f"{img.name}: head scale failed ({r.returncode}), kept as edited")
 
 
 WINDOW = 124  # Viggle's frames per generation window (24fps)
@@ -188,11 +229,77 @@ def _stage_viggle(work):
         log(f"{shot.stem}: {_probe(work / f'{shot.stem}-out.mp4'):.2f}s (shot {seconds:.2f}s)")
 
 
+REMAKE_MIN, REMAKE_MAX = 90, 345  # Viggle Remake window bounds, 17n+5 frames
+
+
+def _remake_prompt(char, seconds, pos):
+    at = f"00:{(pos - 1) / 24:06.3f}"
+    me = char.bible.get("identity", "")
+    return f"""subject_definitions:
+<Video 1> is the source video for the editing task: one {seconds:.0f} s take of a young woman.
+<Picture 1> is a frame of the target video, from [Shot 1] at {at}.
+<Subject 1> is {char.bible.get('name', 'the woman')} in <Picture 1>: a young woman, {me}. She replaces the young woman in <Video 1>.
+
+summary:
+[video editing + character replacement] The target video is an edited version of <Video 1> in which the young woman becomes <Subject 1>, looking exactly as she does in <Picture 1>. The place and the soundtrack are unchanged; the shot, camera, motion and timing of <Video 1> are kept.
+
+retention_analysis:
+<Video 1> (source video editing): fully_preserved - the shot, the camera, the place, and the motion, gestures and timing of the performance.
+<Picture 1> (appears in [Shot 1]): reference - a frame of the target video. The people in it, their faces and clothing, and the background, framing and lighting are taken from <Picture 1>.
+<Subject 1> (appears in [Shot 1]): fully_preserved - her hair, face, makeup, clothing and jewellery stay identical in every frame.
+
+detailed_description:
+Realistic phone footage.
+[Shot 1] <Subject 1> in the same place, matching <Picture 1> at {at}. From 00:00.000 to the end <Subject 1> (S1) is speaking with natural lip movements synchronized, <d>[unclear]</d>, moving as in <Video 1>. In every frame <Subject 1> is this same woman exactly as in <Picture 1>, with only her own hair from <Picture 1> at every moment.
+
+overall_soundscape:
+The soundtrack of <Video 1>, unchanged.
+
+non_diegetic_music:
+N/A
+"""
+
+
+def _stage_remake(work):
+    """One Viggle Remake window per shot (runs in Wan2GP-new's venv: the model is only
+    there). The shot is padded with its last frame to 17n+5 frames, at least 90, and
+    the result cut back to the shot's length."""
+    import math
+    from .engine import Engine
+    char = _char()
+    eng = Engine(wan_dir=config.env("PERSONA_REMAKE_WAN_DIR", str(Path.home() / "apps/Wan2GP-new")),
+                 profile=config.env("PERSONA_RECREATE_PROFILE", "5"))
+    model = {"id": "remake", "wan2gp_model_type": "viggle_remake", "settings": {}}
+    for shot in sorted(work.glob("shot[0-9][0-9].mp4")):
+        edited = next(work.glob(f"{shot.stem}-persona.*"))
+        pos = int((work / f"{shot.stem}-pos.txt").read_text()) if (work / f"{shot.stem}-pos.txt").exists() else 1
+        seconds = _probe(shot)
+        frames = round(seconds * 24)
+        n = min(REMAKE_MAX, max(REMAKE_MIN, 17 * math.ceil((frames - 5) / 17) + 5))
+        guide = work / f"{shot.stem}-guide.mp4"
+        # The clip's audio rides along: Remake keeps the source soundtrack (K) and reads speech from it.
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(shot), "-i", str(work / "clip.mp4"),
+                        "-vf", f"tpad=stop_mode=clone:stop={max(0, n - frames)}", "-frames:v", str(n),
+                        "-map", "0:v", "-map", "1:a?", "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p",
+                        "-c:a", "aac", str(guide)], check=True)
+        s = eng.build_settings(model, prompt=_remake_prompt(char, seconds, pos), video_guide=str(guide),
+                               image_refs=[str(edited)], video_prompt_type="FIVU", frames_positions=str(min(pos, n)),
+                               audio_prompt_type="K", multi_prompts_gen_type="FG",
+                               resolution=config.env("PERSONA_RECREATE_RES", "608x1072"),
+                               video_length=n, sliding_window_size=n, seed=-1)
+        final = max(eng.run(s, work, f"{shot.stem}-remake"), key=_probe)
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(final), "-t", f"{seconds:.3f}", "-an",
+                        "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p", str(work / f"{shot.stem}-out.mp4")],
+                       check=True)
+        log(f"{shot.stem}: remade {_probe(work / f'{shot.stem}-out.mp4'):.2f}s, frame {pos} pinned")
+
+
 def recreate(src, out_dir, seconds=None):
     """Returns the path of her version of the clip."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    seconds = float(seconds or config.env("PERSONA_RECREATE_MAX", "10"))
+    # Remake runs up to 345 frames in one window: the whole clip, up to 14s.
+    seconds = float(seconds or config.env("PERSONA_RECREATE_MAX", "14" if remake() else "10"))
     seconds = min(seconds, _probe(src) or seconds)
     clip = trim(src, out_dir / "clip.mp4", seconds)
     parts = shots(clip, seconds)
@@ -205,10 +312,17 @@ def recreate(src, out_dir, seconds=None):
         # The shot's first frame, edited with its expression and eye direction kept.
         # (The eye swirl blamed on it was the short-shot freeze, see _stage_viggle;
         # best_frame() made no difference in a 2026-10-09 A/B.)
-        first_frame(shot, out_dir / f"shot{i:02d}-first.jpg")
+        if remake():
+            # A sharp front-on moment, pinned at its own frame (a motion-blurred first
+            # frame gave a blurred face, 2026-11-30).
+            _, pos = best_frame(shot, out_dir / f"shot{i:02d}-first.jpg", with_index=True)
+            (out_dir / f"shot{i:02d}-pos.txt").write_text(str(pos))
+        else:
+            first_frame(shot, out_dir / f"shot{i:02d}-first.jpg")
     t = time.time()
-    for stage in ("edit", "viggle"):
-        r = subprocess.run([sys.executable, "-m", "persona.recreate", "--stage", stage, str(out_dir)],
+    new_py = Path(config.env("PERSONA_REMAKE_WAN_DIR", str(Path.home() / "apps/Wan2GP-new"))) / ".venv/bin/python"
+    for stage, py in (("edit", sys.executable), ("remake", str(new_py)) if remake() else ("viggle", sys.executable)):
+        r = subprocess.run([py, "-m", "persona.recreate", "--stage", stage, str(out_dir)],
                            cwd=str(config.REPO))
         if r.returncode != 0:
             raise RuntimeError(f"recreate stage {stage} failed ({r.returncode})")
@@ -218,7 +332,7 @@ def recreate(src, out_dir, seconds=None):
     # Hard cuts between shots, exactly where the original cuts.
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(out_dir / "shots.txt"),
                     "-map", "0:v", "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p", str(joined)], check=True)
-    if config.flag("PERSONA_RECREATE_FACESWAP", "1"):
+    if config.flag("PERSONA_RECREATE_FACESWAP", "0" if remake() else "1"):
         # Viggle rebuilds the face from the original footage; her face goes back on
         # every frame (persona/faceswap.py), in its own process like the stages.
         swapped = out_dir / "swapped.mp4"
@@ -227,7 +341,7 @@ def recreate(src, out_dir, seconds=None):
             joined = swapped
         else:
             log(f"face swap failed ({r.returncode}); posting Viggle's faces")
-    if config.flag("PERSONA_HEADSCALE", "1"):
+    if config.flag("PERSONA_HEADSCALE", "0" if remake() else "1"):
         # The dancer's body stays, so her head can read too small or too big for it
         # (2026-10-22: Lena's face looked small on a long-bodied dancer).
         r = subprocess.run([sys.executable, "-m", "persona.headscale", str(joined), str(out_dir / "head.mp4"),
@@ -249,6 +363,8 @@ def main():
         work = Path(args[2])
         if args[1] == "edit":
             _stage_edit(work)
+        elif args[1] == "remake":
+            _stage_remake(work)
         else:
             _stage_viggle(work)
         return

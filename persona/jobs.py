@@ -89,9 +89,19 @@ def recreate(job, char, out, inp, work_root, code_dir):
     processes too), so the caller's RAM stays free for them."""
     try:
         src = inp / f"{job['id']}.mp4"
-        download_clip(job, src)
         work = work_root / job["id"]
         work.mkdir(parents=True, exist_ok=True)
+        picked = None
+        if job.get("auto") and not job.get("url"):
+            # A talk slot (2026-12-01): a viral talking clip found here (persona/remakepicks.py).
+            from . import remakepicks
+            picked = remakepicks.choose(src, work)
+            if not picked:
+                raise RuntimeError("no viral talking clip to remake today (persona/remakepicks.py found none that passed)")
+            job["url"] = picked["url"]
+            job["seconds"] = min(float(picked.get("duration") or 14), 14.3)
+        else:
+            download_clip(job, src)
         # MPT: the roster girl who fits the clip's person best (persona/fit.py).
         if job.get("fit"):
             from . import character, fit
@@ -111,8 +121,10 @@ def recreate(job, char, out, inp, work_root, code_dir):
         made = next(work.glob("recreated.*"))
         report = work / "swapped.json"  # persona/faceswap.py's check of her face
         face = json.loads(report.read_text()) if report.exists() else None
-        vid = char.new_item(kind="video", lane="social", model="viggle_animate", recreate=True,
-                            source=job.get("url", ""), face=face, audio=has_audio(made))
+        from .recreate import remake
+        vid = char.new_item(kind="video", lane="social", model="viggle_remake" if remake() else "viggle_animate", recreate=True,
+                            source=job.get("url", ""), face=face, audio=has_audio(made),
+                            **({"line": picked["line"][:300], "source_desc": picked.get("title", "")[:300], "talk_remake": True} if picked else {}))
         dest = out / f"{vid['id']}{made.suffix}"
         shutil.copyfile(made, dest)
         vid = char.update_item(vid["id"], path=dest.name, request=job["id"])

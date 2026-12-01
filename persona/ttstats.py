@@ -33,7 +33,8 @@ def videos(handle):
         out.append({"id": e["id"], "ts": int(e["id"]) >> 32,  # a TikTok id starts with its unix time
                     "views": e.get("view_count") or 0, "likes": e.get("like_count") or 0,
                     "comments_n": e.get("comment_count") or 0, "shares": e.get("repost_count") or 0,
-                    "saves": e.get("save_count") or 0, "title": (e.get("description") or e.get("title") or "")[:300]})
+                    "saves": e.get("save_count") or 0, "title": (e.get("description") or e.get("title") or "")[:300],
+                    "duration": e.get("duration") or 0, "track": e.get("track") or ""})
     return out
 
 
