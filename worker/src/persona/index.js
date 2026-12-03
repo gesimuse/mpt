@@ -874,6 +874,9 @@ function queueDayTalks(p, state, hour = null) {
 const TALK_REMAKES = true;
 
 function queueTalk(p, state, extra = null, force = false) {
+  // 2026-12-03, the user: "Skip the talks. not needed anymore.. no traction. we switch to trends
+  // recreation". No Part 2s or comment-reply talks; a talk asked for in the channel still goes.
+  if (TALK_REMAKES && (extra?.follow || extra?.reply)) return `${p.slug}: talks are off (trend remakes only)`;
   // The laptop was off: don't pile up a day's worth (one asked for in the channel always goes).
   // Lena's day theme goes first and always (posted that same day); the rest wait their turn.
   const t0 = !isRoster(p) && !extra && p.talk_any !== false ? lenaTopic(state) : null;
@@ -891,7 +894,7 @@ function queueTalk(p, state, extra = null, force = false) {
     state.talk_n = (state.talk_n || 0) + 1;
     state.queue.push({ id: `rem-${who}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, kind: "recreate", auto: true,
                        talk_remake: true, character: who, seconds: 14, chat: p.chat_id, local_only: true });
-    return `${p.slug}: 🎭 viral talk remake queued for ${who}`;
+    return `${p.slug}: 🎭 trend remake queued for ${who}`;
   }
   // aiqube (2026-11-28): every talk slot is a POV reaction skit -- the advice talks kept coming out
   // flat ("Freya talk is shitty bro"); a plain talk only when the skits run out.
@@ -2475,7 +2478,7 @@ function resultMessage(b, r, item) {
     return { kind: "text", chat: r.chat, replyTo: r.message_id, text: `❌ 🎙 Talk failed: ${String(r.reason).slice(0, 300)}` };
   }
   if (r.ok) {
-    const cap = r.recreate ? `🎭 ${b.name} · ${item?.talk_remake ? `viral talk remake\n“${String(item.line || "").slice(0, 400)}”\n${item.source || ""}` : `recreated${faceLine(item?.face)}`}`
+    const cap = r.recreate ? `🎭 ${b.name} · ${item?.talk_remake ? `trend remake\n“${String(item.line || "").slice(0, 400)}”\n${item.source || ""}` : `recreated${faceLine(item?.face)}`}`
       : `🎬 ${b.name}\n${(r.motion || "").slice(0, 300)}`;
     return { kind: "video", chat: r.chat, replyTo: r.message_id, caption: `${cap}\n#${r.id}`,
              buttons: kb([[["👍", `pv:up:${r.id}`], ["👎", `pv:dn:${r.id}`], ["🔁 Redo", `pv:vredo:${r.id}`]]]) };
