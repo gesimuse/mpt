@@ -127,7 +127,10 @@ def candidates(max_age_d=21):
 
 
 def _faces_ok(clip, n=8):
-    """One woman's face, big enough, in at least 3/4 of n frames across the clip. Frames come
+    """One woman's face, big enough but not a close-up, in at least 3/4 of n frames across the
+    clip. A face filling most of the frame (2026-12-03, @girlwithnojob lying in bed, face 69% of
+    the width, her hand beside it) came out as a tiny glam head next to the original girl's big
+    hand: "that is the worst so far". The remakes the user liked had the face at 27-38%. Frames come
     from ffmpeg: OpenCV couldn't seek in TikTok's downloads (2026-12-01: every clip read as
     faceless)."""
     import tempfile
@@ -145,7 +148,7 @@ def _faces_ok(clip, n=8):
         for f in frames:
             img = cv2.imread(str(f))
             faces = [x for x in app.get(img) if (x.bbox[2] - x.bbox[0]) >= 0.12 * img.shape[1]] if img is not None else []
-            if len(faces) == 1 and getattr(faces[0], "sex", "F") == "F":
+            if len(faces) == 1 and (faces[0].bbox[2] - faces[0].bbox[0]) <= 0.45 * img.shape[1] and getattr(faces[0], "sex", "F") == "F":
                 good += 1
     return bool(frames) and good >= 0.75 * len(frames)
 
@@ -179,7 +182,7 @@ def choose(dest, work, tries=8):
             continue
         dur = _probe(dest)
         why = ("more than two shots" if len(shots(dest, dur)) > 2 else
-               "no single woman's face" if not _faces_ok(dest) else "")
+               "no single woman's face at selfie distance" if not _faces_ok(dest) else "")
         line = "" if why else _speech(dest)
         if not why and not line:
             why = "hardly any speech"
