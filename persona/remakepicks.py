@@ -169,6 +169,9 @@ def choose(dest, work, tries=8):
     from .recreate import shots, _probe
     for c in candidates()[:tries]:
         _mark(c["id"])
+        # yt-dlp keeps a file that's already there: without this every candidate after the first
+        # was the first one checked again (2026-12-03: six clips "faceless", Lena got nothing).
+        Path(dest).unlink(missing_ok=True)
         try:
             download_clip({"url": c["url"]}, dest)
         except Exception as e:

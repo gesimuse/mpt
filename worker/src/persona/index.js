@@ -887,7 +887,7 @@ function queueTalk(p, state, extra = null, force = false) {
   // 2026-12-01, the user on the talks: "the video gen is good.. but the actual content is not". Every
   // talk slot is now a remake of a real girl's viral talking TikTok, found by the laptop
   // (persona/remakepicks.py) and redone with her by Viggle Remake (persona/recreate.py).
-  if (TALK_REMAKES && !t0?.theme && !extra) {
+  if (TALK_REMAKES && !extra) {  // Lena too, day themes included (2026-12-03: "switch lena to the same content idea we do on aiqube")
     state.talk_n = (state.talk_n || 0) + 1;
     state.queue.push({ id: `rem-${who}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, kind: "recreate", auto: true,
                        talk_remake: true, character: who, seconds: 14, chat: p.chat_id, local_only: true });
