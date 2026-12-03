@@ -2714,8 +2714,16 @@ async function laptopClaim(request, env, origin) {
     if (queueDayTalks(p, state)) await st.save(env, p.slug, state);
   }
   // A job it already holds comes back first: the agent restarted mid-job.
+  // Then the channel whose next job has waited longest (2026-12-03: MPT always had one
+  // waiting, so Lena's never ran -- "nothing in lena").
+  const waited = new Map();
+  for (const p of all) {
+    const q = (await st.load(env, p.slug)).queue[0];
+    waited.set(p.slug, q ? Number((/(\d{13})/.exec(q.id) || [])[1] || q.claimed_at || Date.now()) : Infinity);
+  }
+  const fair = [...all].sort((a, b) => waited.get(a.slug) - waited.get(b.slug));
   for (const pass of ["held", "queued"]) {
-    for (const p of all) {
+    for (const p of pass === "held" ? all : fair) {
       const state = await st.load(env, p.slug);
       state.lanes = state.lanes || {};
       let q = (state.lanes.laptop || [])[0];

@@ -34,7 +34,8 @@ def videos(handle):
                     "views": e.get("view_count") or 0, "likes": e.get("like_count") or 0,
                     "comments_n": e.get("comment_count") or 0, "shares": e.get("repost_count") or 0,
                     "saves": e.get("save_count") or 0, "title": (e.get("description") or e.get("title") or "")[:300],
-                    "duration": e.get("duration") or 0, "track": e.get("track") or ""})
+                    "duration": e.get("duration") or 0, "track": e.get("track") or "",
+                    "artists": e.get("artists") or [], "channel": e.get("channel") or e.get("uploader") or ""})
     return out
 
 

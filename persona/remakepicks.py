@@ -33,6 +33,7 @@ ACCOUNTS = ["jinn_k3", "breckiehill", "megnutt02", "tarayummy", "zoelaverne", "d
 
 PICK_MIN_VIEWS = 30_000
 USED = config.home() / "remake-picks-used.json"
+PICKED = config.home() / "remake-picks-history.json"  # [{account, line}] of clips remade, newest last
 
 
 def log(msg):
@@ -64,6 +65,33 @@ def _added():
         return []
 
 
+def _history():
+    try:
+        return json.loads(PICKED.read_text())
+    except (OSError, ValueError):
+        return []
+
+
+def _norm(text):
+    return " ".join("".join(ch for ch in text.lower() if ch.isalnum() or ch == " ").split())
+
+
+def _said_before(line):
+    """The same words as a clip already remade (2026-12-03: @karadlanio posts one line in many
+    videos, and three girls in a row said "if you're done with your ex, move on to the next")."""
+    from difflib import SequenceMatcher
+    a = _norm(line)[:160]
+    return any(SequenceMatcher(None, a, _norm(h.get("line", ""))[:160]).ratio() > 0.6 for h in _history())
+
+
+def own_voice(v, handle):
+    """The sound is the creator's own: TikTok credits a reused sound to whoever made it, so a
+    lip-sync to someone else's voice or a song names another artist (2026-12-03: picks of girls
+    mouthing songs and other people's audio)."""
+    names = {_norm(n) for n in (v.get("artists") or [])}
+    return bool(names & {_norm(v.get("channel") or ""), _norm(handle)})
+
+
 def accounts():
     base = [h.strip().lstrip("@") for h in config.env("PERSONA_REMAKE_ACCOUNTS", ",".join(ACCOUNTS)).split(",") if h.strip()]
     return list(dict.fromkeys(base + [h.lower() for h in _added()]))
@@ -84,7 +112,7 @@ def candidates(max_age_d=21):
         for v in vids:
             age_h = (now - v["ts"]) / 3600
             track = (v.get("track") or "").lower()
-            if (v["id"] in used or not 1 <= age_h <= max_age_d * 24 or not 8 <= (v.get("duration") or 0) <= 15
+            if (v["id"] in used or not own_voice(v, h) or not 1 <= age_h <= max_age_d * 24 or not 8 <= (v.get("duration") or 0) <= 15
                     or v["views"] < max(PICK_MIN_VIEWS, 2 * med) or (track and "origin" not in track)):  # "original sound", "sonido original", "suono originale"
                 continue
             out.append({**v, "account": h, "age_h": round(age_h, 1), "median": int(med),
@@ -92,7 +120,9 @@ def candidates(max_age_d=21):
                         # views first; a week-old clip still counts for most of its views
                         "score": v["views"] / (1 + age_h / (24 * 14))})
         time.sleep(2)
-    out.sort(key=lambda c: -c["score"])
+    # Not the account of either of the last two remakes: a new face and a new voice each time.
+    recent = {x.get("account") for x in _history()[-2:]}
+    out.sort(key=lambda c: (c["account"] in recent, -c["score"]))
     return out
 
 
@@ -150,9 +180,12 @@ def choose(dest, work, tries=8):
         line = "" if why else _speech(dest)
         if not why and not line:
             why = "hardly any speech"
+        if not why and _said_before(line):
+            why = "same words as a clip already remade"
         if why:
             log(f"{c['url']}: skipped, {why}")
             continue
+        PICKED.write_text(json.dumps((_history() + [{"account": c["account"], "line": line[:300], "url": c["url"]}])[-300:]))
         log(f"picked {c['url']} ({c['views']} views, account median {c['median']}): {line[:120]}")
         return {**c, "line": line}
     return None
