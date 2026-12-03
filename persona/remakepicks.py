@@ -24,14 +24,15 @@ from pathlib import Path
 
 from . import config
 
-# Checked 2026-12-01 with yt-dlp: median views >= 16k, >= 33% of the last 30 videos 6-15s, posting
-# this month; women talking alone to the camera, judged from captions (not watched). More come
-# from Telegram ("add @name"); the clip checks below drop the ones that aren't a talking girl.
-ACCOUNTS = ["jinn_k3", "breckiehill", "megnutt02", "tarayummy", "zoelaverne", "drewafualo", "itsamiedev",
-            "laurengodwin", "officialsalicerose", "girlwithnojob", "emi__demi", "kaitlynkrems", "meganeugenio",
-            "chrissychlapecka", "quenblackwell", "lizzza", "dakotabirdwhistle"]
+# 2026-12-03: the creators of the clips the user remade by hand (Telegram links in both channels),
+# whose remakes "look very good now in aibeauty": pretty girls doing trends (outfits, poses,
+# lip-syncs, small dances). The first list was comedy talkers (@girlwithnojob in bed: "the video
+# trend base was badly chosen"). Checked with yt-dlp: each had recent clips passing the filters
+# below. More come from Telegram ("add @name").
+ACCOUNTS = ["jinn_k3", "kristina1993tina", "opalka.aleksandra", "ykxjtsss", "lina.marie780", "nataliireynoldss",
+            "vertederodebelu", "demibagby", "triniwc", "looadiingggg", "mia.crtr07"]
 
-PICK_MIN_VIEWS = 30_000
+PICK_MIN_VIEWS = 15_000
 USED = config.home() / "remake-picks-used.json"
 PICKED = config.home() / "remake-picks-history.json"  # [{account, line}] of clips remade, newest last
 
@@ -111,9 +112,9 @@ def candidates(max_age_d=21):
         med = statistics.median(v["views"] for v in vids)
         for v in vids:
             age_h = (now - v["ts"]) / 3600
-            track = (v.get("track") or "").lower()
-            if (v["id"] in used or not own_voice(v, h) or not 1 <= age_h <= max_age_d * 24 or not 8 <= (v.get("duration") or 0) <= 15
-                    or v["views"] < max(PICK_MIN_VIEWS, 2 * med) or (track and "origin" not in track)):  # "original sound", "sonido original", "suono originale"
+            # Any sound: trends ride trending sounds (2026-12-03, talkers dropped for trends).
+            if (v["id"] in used or not 1 <= age_h <= max_age_d * 24 or not 8 <= (v.get("duration") or 0) <= 15
+                    or v["views"] < max(PICK_MIN_VIEWS, 2 * med)):
                 continue
             out.append({**v, "account": h, "age_h": round(age_h, 1), "median": int(med),
                         "url": f"https://www.tiktok.com/@{h}/video/{v['id']}",
@@ -183,10 +184,9 @@ def choose(dest, work, tries=8):
         dur = _probe(dest)
         why = ("more than two shots" if len(shots(dest, dur)) > 2 else
                "no single woman's face at selfie distance" if not _faces_ok(dest) else "")
+        # Speech is optional (poses, dances, lip-syncs); a spoken line still mustn't repeat.
         line = "" if why else _speech(dest)
-        if not why and not line:
-            why = "hardly any speech"
-        if not why and _said_before(line):
+        if not why and line and _said_before(line):
             why = "same words as a clip already remade"
         if why:
             log(f"{c['url']}: skipped, {why}")

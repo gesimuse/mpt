@@ -97,9 +97,11 @@ def recreate(job, char, out, inp, work_root, code_dir):
             from . import remakepicks
             picked = remakepicks.choose(src, work)
             if not picked:
-                raise RuntimeError("no viral talking clip to remake today (persona/remakepicks.py found none that passed)")
+                raise RuntimeError("no viral clip to remake today (persona/remakepicks.py found none that passed)")
             job["url"] = picked["url"]
             job["seconds"] = min(float(picked.get("duration") or 14), 14.3)
+            # No words heard: persona/recreate.py's prompt says she moves, not speaks (a pose or a dance).
+            (work / "silent.txt").write_text("" if picked.get("line") else "1")
         else:
             download_clip(job, src)
         # MPT: the roster girl who fits the clip's person best (persona/fit.py).

@@ -232,8 +232,10 @@ def _stage_viggle(work):
 REMAKE_MIN, REMAKE_MAX = 90, 345  # Viggle Remake window bounds, 17n+5 frames
 
 
-def _remake_prompt(char, seconds, pos):
+def _remake_prompt(char, seconds, pos, silent=False):
     at = f"00:{(pos - 1) / 24:06.3f}"
+    acting = ("is moving exactly as in <Video 1>, her mouth and expressions as in <Video 1>" if silent else
+              "is speaking with natural lip movements synchronized, <d>[unclear]</d>, moving as in <Video 1>")
     me = char.bible.get("identity", "")
     return f"""subject_definitions:
 <Video 1> is the source video for the editing task: one {seconds:.0f} s take of a young woman.
@@ -250,7 +252,7 @@ retention_analysis:
 
 detailed_description:
 Realistic phone footage.
-[Shot 1] <Subject 1> in the same place, matching <Picture 1> at {at}. From 00:00.000 to the end <Subject 1> (S1) is speaking with natural lip movements synchronized, <d>[unclear]</d>, moving as in <Video 1>. In every frame <Subject 1> is this same woman exactly as in <Picture 1>, with only her own hair from <Picture 1> at every moment.
+[Shot 1] <Subject 1> in the same place, matching <Picture 1> at {at}. From 00:00.000 to the end <Subject 1> (S1) {acting}. In every frame <Subject 1> is this same woman exactly as in <Picture 1>, with only her own hair from <Picture 1> at every moment.
 
 overall_soundscape:
 The soundtrack of <Video 1>, unchanged.
@@ -282,7 +284,7 @@ def _stage_remake(work):
                         "-vf", f"tpad=stop_mode=clone:stop={max(0, n - frames)}", "-frames:v", str(n),
                         "-map", "0:v", "-map", "1:a?", "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p",
                         "-c:a", "aac", str(guide)], check=True)
-        s = eng.build_settings(model, prompt=_remake_prompt(char, seconds, pos), video_guide=str(guide),
+        s = eng.build_settings(model, prompt=_remake_prompt(char, seconds, pos, silent=(work / "silent.txt").exists() and (work / "silent.txt").read_text() == "1"), video_guide=str(guide),
                                image_refs=[str(edited)], video_prompt_type="FIVU", frames_positions=str(min(pos, n)),
                                audio_prompt_type="K", multi_prompts_gen_type="FG",
                                resolution=config.env("PERSONA_RECREATE_RES", "608x1072"),

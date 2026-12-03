@@ -2473,12 +2473,12 @@ function resultMessage(b, r, item) {
   }
   // No viral clip found: nothing in the channel, the next talk tries again (2026-11-24).
   if (!r.ok && r.talk && /no usable viral clip|no line for the Part 2/.test(String(r.reason))) return { kind: "none" };
-  if (!r.ok && r.recreate && /no viral talking clip/.test(String(r.reason))) return { kind: "none" };
+  if (!r.ok && r.recreate && /no viral (talking )?clip/.test(String(r.reason))) return { kind: "none" };
   if (!r.ok && r.talk) {
     return { kind: "text", chat: r.chat, replyTo: r.message_id, text: `❌ 🎙 Talk failed: ${String(r.reason).slice(0, 300)}` };
   }
   if (r.ok) {
-    const cap = r.recreate ? `🎭 ${b.name} · ${item?.talk_remake ? `trend remake\n“${String(item.line || "").slice(0, 400)}”\n${item.source || ""}` : `recreated${faceLine(item?.face)}`}`
+    const cap = r.recreate ? `🎭 ${b.name} · ${item?.talk_remake ? `trend remake\n${item.line ? `“${String(item.line).slice(0, 400)}”\n` : ""}${item.source || ""}` : `recreated${faceLine(item?.face)}`}`
       : `🎬 ${b.name}\n${(r.motion || "").slice(0, 300)}`;
     return { kind: "video", chat: r.chat, replyTo: r.message_id, caption: `${cap}\n#${r.id}`,
              buttons: kb([[["👍", `pv:up:${r.id}`], ["👎", `pv:dn:${r.id}`], ["🔁 Redo", `pv:vredo:${r.id}`]]]) };
