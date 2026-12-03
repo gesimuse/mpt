@@ -163,7 +163,10 @@ def _speech(clip):
         text = _transcribe(wav)
     finally:
         wav.unlink(missing_ok=True)
-    return text if len(text.split()) >= 6 else ""
+    words = _norm(text).split()
+    # Whisper on a song loops one phrase (2026-12-03, @jinn_k3: "try it, try it, try it..."):
+    # that's music, not words to quote in the caption.
+    return text if len(words) >= 6 and len(set(words)) >= 0.5 * len(words) else ""
 
 
 def choose(dest, work, tries=8):
