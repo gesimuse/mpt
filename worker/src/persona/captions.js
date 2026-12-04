@@ -38,7 +38,8 @@ function describe(item) {
   // 🎙 A talk: what she says is what the caption is about.
   if (item.talk || s.talk) return `a short podcast-style video of her talking about ${item.topic || s.topic || "dating"}; she says: "${item.line || s.talk}"`;
   if (s.setting) return `a ${item.kind === "video" ? "short video" : "photo"} of her: ${s.setting}, wearing ${s.outfit || "an outfit"}, ${s.action || ""}, mood ${s.mood || ""}`;
-  if (item.recreate && item.line) return `a short selfie video of her talking straight to the camera; she says: "${item.line}"`;
+  // A trend remake's heard words are often song lyrics (2026-12-04: a rap line gave Lena a caption
+  // about AK-47s and promethazine): never quoted.
   if (item.recreate) return "a short video of her doing a popular TikTok trend";
   return `a ${item.kind === "video" ? "short video" : "photo"} of her`;
 }
