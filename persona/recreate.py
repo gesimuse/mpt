@@ -324,8 +324,19 @@ def recreate(src, out_dir, seconds=None):
     t = time.time()
     new_py = Path(config.env("PERSONA_REMAKE_WAN_DIR", str(Path.home() / "apps/Wan2GP-new"))) / ".venv/bin/python"
     for stage, py in (("edit", sys.executable), ("remake", str(new_py)) if remake() else ("viggle", sys.executable)):
-        r = subprocess.run([py, "-m", "persona.recreate", "--stage", stage, str(out_dir)],
-                           cwd=str(config.REPO))
+        # The Remake now and then hangs with the GPU idle (2026-12-05: Gia's 9s clip sat 3h, the
+        # day's whole queue behind it). A 14s clip takes ~95 min: past 2h it's killed and run once more.
+        limit = float(config.env("PERSONA_REMAKE_TIMEOUT", "7200")) if stage == "remake" else None
+        for attempt in (1, 2):
+            try:
+                r = subprocess.run([py, "-m", "persona.recreate", "--stage", stage, str(out_dir)],
+                                   cwd=str(config.REPO), timeout=limit)
+                break
+            except subprocess.TimeoutExpired:
+                log(f"stage {stage} still running after {limit / 60:.0f} min (hung?): killed" +
+                    (", trying once more" if attempt == 1 else ""))
+                if attempt == 2:
+                    raise RuntimeError(f"recreate stage {stage} hung twice")
         if r.returncode != 0:
             raise RuntimeError(f"recreate stage {stage} failed ({r.returncode})")
     outs = sorted(out_dir.glob("shot[0-9][0-9]-out.mp4"))
