@@ -93,15 +93,23 @@ def own_voice(v, handle):
     return bool(names & {_norm(v.get("channel") or ""), _norm(handle)})
 
 
-def accounts():
+# A persona's own creators, used before the shared list (2026-12-06: the user asked to base
+# Lena's account on @missmercedesblanche -- a blonde girl's short car/selfie talking clips).
+# When none of hers passes today, the shared list fills the slot.
+PERSONA_ACCOUNTS = {"lena": ["missmercedesblanche"]}
+
+
+def accounts(persona=None):
+    if persona in PERSONA_ACCOUNTS:
+        return list(PERSONA_ACCOUNTS[persona])
     base = [h.strip().lstrip("@") for h in config.env("PERSONA_REMAKE_ACCOUNTS", ",".join(ACCOUNTS)).split(",") if h.strip()]
     return list(dict.fromkeys(base + [h.lower() for h in _added()]))
 
 
-def candidates(max_age_d=21):
+def candidates(max_age_d=21, persona=None):
     from . import ttstats
     now, used, out = time.time(), _used(), []
-    for h in accounts():
+    for h in accounts(persona):
         try:
             vids = ttstats.videos(h)
         except Exception as e:
@@ -169,12 +177,13 @@ def _speech(clip):
     return text if len(words) >= 6 and len(set(words)) >= 0.5 * len(words) else ""
 
 
-def choose(dest, work, tries=8):
+def choose(dest, work, tries=8, persona=None):
     """Downloads the best usable candidate to `dest`; returns its candidate dict (with "line",
     what she says), or None when nothing passes. Every clip tried is marked used."""
     from .jobs import download_clip
     from .recreate import shots, _probe
-    for c in candidates()[:tries]:
+    pool = candidates(persona=persona)[:tries] if persona in PERSONA_ACCOUNTS else []
+    for c in pool + candidates()[:tries]:
         _mark(c["id"])
         # yt-dlp keeps a file that's already there: without this every candidate after the first
         # was the first one checked again (2026-12-03: six clips "faceless", Lena got nothing).
@@ -202,5 +211,5 @@ def choose(dest, work, tries=8):
 
 if __name__ == "__main__":
     config.load_env()
-    for c in candidates():
+    for c in candidates(persona=sys.argv[1] if len(sys.argv) > 1 else None):
         print(f"{c['views']:>9} {c['duration']:>3}s {c['age_h']:>6}h @{c['account']} {c['url']}  {c['title'][:60]}")

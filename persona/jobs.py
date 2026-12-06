@@ -95,7 +95,8 @@ def recreate(job, char, out, inp, work_root, code_dir):
         if job.get("auto") and not job.get("url"):
             # A talk slot (2026-12-01): a viral talking clip found here (persona/remakepicks.py).
             from . import remakepicks
-            picked = remakepicks.choose(src, work)
+            who = "lena" if job.get("character") == "lena" or str(job.get("id", "")).startswith("rem-lena-") else None
+            picked = remakepicks.choose(src, work, persona=who)
             if not picked:
                 raise RuntimeError("no viral clip to remake today (persona/remakepicks.py found none that passed)")
             job["url"] = picked["url"]
