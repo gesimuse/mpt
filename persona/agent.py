@@ -213,10 +213,12 @@ def run_job(job):
     (work / "job.json").write_text(json.dumps(job))
     log(f"job {job['id']} ({job.get('kind') or 'video'})")
     t = time.time()
-    # No sleep while a job runs (the old laptop bot once slept mid-job for 3 days).
+    # No sleep while a job runs (the old laptop bot once slept mid-job for 3 days), lid shut
+    # included: closing it suspended the laptop mid-job anyway (2026-12-05, logind ignores
+    # sleep blocks for the lid unless handle-lid-switch is blocked too).
     inhibit = None
     try:
-        inhibit = subprocess.Popen(["systemd-inhibit", "--what=sleep:idle", "--who=mpt-persona-agent",
+        inhibit = subprocess.Popen(["systemd-inhibit", "--what=sleep:idle:handle-lid-switch", "--who=mpt-persona-agent",
                                     f"--why=rendering {job['id']}", "sleep", "infinity"])
     except Exception as e:
         log(f"could not inhibit sleep ({e})")
