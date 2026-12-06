@@ -156,6 +156,9 @@ def _stage_edit(work):
                   "in natural proportion to her shoulders. Her own hairstyle from image 2 is her only hair: her neck, "
                   "shoulders and top are fully visible around it, with the top and the background visible wherever image 1's "
                   f"hair was. ({char.bible.get('identity', '')})")
+        # 2026-12-06: "their faces are so shiny they look not normal" -- glossy highlighter skin.
+        prompt += (" Her skin is natural and matte, with real skin texture and pores, light everyday makeup, "
+                   "like an unfiltered phone video, lit only by image 1's own light.")
     for first in sorted(work.glob("shot*-first.jpg")):
         stem = first.name.replace("-first.jpg", "-persona")
         s = eng.build_settings(model, prompt=prompt, image_refs=[str(first), str(front)],
@@ -252,7 +255,7 @@ retention_analysis:
 
 detailed_description:
 Realistic phone footage.
-[Shot 1] <Subject 1> in the same place, matching <Picture 1> at {at}. From 00:00.000 to the end <Subject 1> (S1) {acting}. In every frame <Subject 1> is this same woman exactly as in <Picture 1>, with only her own hair from <Picture 1> at every moment.
+[Shot 1] <Subject 1> in the same place, matching <Picture 1> at {at}. From 00:00.000 to the end <Subject 1> (S1) {acting}. Her skin is natural and matte with real texture, as in unfiltered phone footage. In every frame <Subject 1> is this same woman exactly as in <Picture 1>, with only her own hair from <Picture 1> at every moment.
 
 overall_soundscape:
 The soundtrack of <Video 1>, unchanged.
