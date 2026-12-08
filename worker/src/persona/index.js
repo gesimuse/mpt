@@ -25,6 +25,7 @@
  * KAGGLE_API_TOKEN, BUFFER_ACCESS_TOKEN. Vars: PERSONA_CHAT_ID,
  * PERSONA_SLUG (the first persona), KAGGLE_USERNAME. Bindings: PERSONA (KV), AI.
  */
+import * as launch from "./launch.js";
 import * as kaggle from "./kaggle.js";
 import * as st from "./state.js";
 import * as scenes from "./scenes.js";
@@ -194,6 +195,10 @@ async function serveFile(request, env) {
   return telegramFile(env, f);
 }
 
+function kvFile(buf) {
+  return buf ? new Response(buf, { headers: { "content-length": String(buf.byteLength) } }) : new Response(null, { status: 404 });
+}
+
 async function serveMedia(request, env) {
   const u = new URL(request.url);
   const name = decodeURIComponent(u.pathname.slice("/persona/media/".length));
@@ -204,7 +209,8 @@ async function serveMedia(request, env) {
   if (!e || Number(e) < Date.now() / 1000 || s !== await sign(env, `${f}.${e}`)) {
     return new Response("forbidden", { status: 403 });
   }
-  const file = await telegramFile(env, f);
+  // A launch-batch video (admin/batchmedia) lives in KV, not Telegram.
+  const file = f.startsWith("bm:") ? kvFile(await env.PERSONA.get(f, "arrayBuffer")) : await telegramFile(env, f);
   const headers = { "content-type": ext === "mp4" ? "video/mp4" : "image/jpeg", "accept-ranges": "bytes" };
   if (!file.ok) return new Response(`media unavailable (${file.status})`, { status: 502 });
   // iPhones play a video only when asked-for byte ranges come back as 206 partial content.
@@ -1964,6 +1970,20 @@ async function onAdmin(request, env) {
   if (u.pathname === "/persona/admin/igtoken" && request.method === "POST") {
     // Her long-lived Instagram token (comment and DM replies, instagram.js); never returned.
     return Response.json(await instagram.setToken(env, slug, (await request.text()).trim()));
+  }
+  if (u.pathname === "/persona/admin/launch") {
+    const account = (u.searchParams.get("account") || "").replace(/[^\w.-]/g, "");
+    if (!account) return new Response("account?", { status: 400 });
+    if (request.method === "POST") await launch.save(env, account, await request.json());
+    return Response.json(await launch.get(env, account));
+  }
+  if (u.pathname === "/persona/admin/batchmedia" && request.method === "POST") {
+    // A video made on the laptop for a new account's launch batch (persona/batch.py,
+    // 2026-12-08): kept 10 days in KV, served to Buffer by a signed /persona/media/bm:<name>.mp4 link.
+    const name = (u.searchParams.get("name") || "").replace(/[^\w.-]/g, "");
+    if (!name) return new Response("name?", { status: 400 });
+    await env.PERSONA.put(`bm:${name}`, await request.arrayBuffer(), { expirationTtl: 10 * 86400 });
+    return new Response("ok");
   }
   if (u.pathname === "/persona/admin/buffer-token" && request.method === "POST") {
     // Her own Buffer account's API key; never returned by any endpoint.
