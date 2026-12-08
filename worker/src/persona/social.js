@@ -80,19 +80,35 @@ async function startBuffer(env, p, job, mediaUrl, platform) {
   const alt = (job.posts?.alt || text.split("\n")[0]).slice(0, 200);
   const urls = Array.isArray(mediaUrl) ? mediaUrl : [mediaUrl];
   const video = job.kind === "video";
+  // Trial Reels (2026-12-08, from the user's BlackHatWorld research): shown to non-followers first,
+  // Instagram passes the good ones on to her followers by itself. Persona entry ig_trial: "all", or
+  // "alternate" (every second Reel; the count in KV igtrial:<slug>).
+  let trial = false;
+  if (platform === "instagram" && video && !job.story && p.ig_trial) {
+    const n = Number((await env.PERSONA.get(`igtrial:${p.slug}`)) || 0);
+    await env.PERSONA.put(`igtrial:${p.slug}`, String(n + 1));
+    trial = p.ig_trial === "all" || n % 2 === 0;
+  }
   const metadata = platform === "instagram"
     ? { instagram: job.story ? { type: "story", shouldShareToFeed: false, isAiGenerated: true }
-                             : { type: video ? "reel" : "post", shouldShareToFeed: true, isAiGenerated: true } }
+                             : { type: video ? "reel" : "post", shouldShareToFeed: true, isAiGenerated: true,
+                                 ...(trial ? { trialReelGraduationStrategy: "automatic" } : {}) } }
     : platform === "threads" ? { threads: { type: "post" } }
     : platform === "youtube" ? { youtube: { type: "short", title: (job.posts?.alt || text.split("\n")[0] || "Dating advice").slice(0, 95),
                                             isAiGenerated: true, madeForKids: false, privacy: "public", categoryId: "22",
                                             notifySubscribers: true } }
     : { facebook: { type: video ? "reel" : "post" } };
   const assets = job.story ? assetsFor(job, urls.slice(0, 1), alt) : assetsFor(job, urls, alt);
-  const d = await gql(env, p.slug, CREATE, { input: {
+  const send = () => gql(env, p.slug, CREATE, { input: {
     channelId, text: job.story ? "" : text, assets, metadata, aiAssisted: true, schedulingType: "automatic", mode: "shareNow",
   } });
-  const res = d.createPost;
+  let res = (await send()).createPost;
+  // Refused as a Trial Reel (an account Instagram hasn't enabled them for): a normal Reel instead.
+  if (trial && res.__typename !== "PostActionSuccess") {
+    delete metadata.instagram.trialReelGraduationStrategy;
+    trial = false;
+    res = (await send()).createPost;
+  }
   // A video made before every video was 1080x1920 (persona/vfit.py, 2026-11-05):
   // Facebook refuses it as a Reel, so it stays an Instagram one.
   if (platform === "facebook" && /height must be at least|aspect ratio is too/i.test(res.message || "")) {
@@ -100,7 +116,7 @@ async function startBuffer(env, p, job, mediaUrl, platform) {
   }
   if (res.__typename !== "PostActionSuccess") throw new Error(`${res.__typename}: ${res.message || ""}`);
   if (res.post.status === "error") return { status: "failed", post: res.post.id, note: res.post.error?.message || "Buffer error" };
-  return { mode: "buffer", post: res.post.id, status: "done", link: res.post.externalLink || "", sent_at: Date.now() };
+  return { mode: "buffer", post: res.post.id, status: "done", link: res.post.externalLink || "", sent_at: Date.now(), ...(trial ? { trial: true } : {}) };
 }
 
 export function accounts(p) {
