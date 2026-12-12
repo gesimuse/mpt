@@ -126,7 +126,7 @@ class Bot:
             # survive a suspend.
             inhibit = None
             try:
-                inhibit = subprocess.Popen(["systemd-inhibit", "--what=sleep:idle:handle-lid-switch",
+                inhibit = subprocess.Popen(["systemd-inhibit", "--what=sleep:idle",
                                             "--who=mpt-persona", f"--why=rendering {label}", "--mode=block",
                                             "sleep", "infinity"])
             except Exception as e:

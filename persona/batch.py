@@ -48,7 +48,7 @@ def main():
     log(f"{len(urls)} clips for {slug}; waiting for the agent to be idle")
     _stop_agent()
     log("agent stopped")
-    inhibit = subprocess.Popen(["systemd-inhibit", "--what=sleep:idle:handle-lid-switch", "--who=persona-batch",
+    inhibit = subprocess.Popen(["systemd-inhibit", "--what=sleep:idle", "--who=persona-batch",
                                 f"--why=remake batch {slug}", "sleep", "infinity"])
     env = {**os.environ, "PERSONA_RECREATE_SLUG": slug, "PERSONA_RECREATE_KEEP_HAIR": "0"}
     from .jobs import download_clip
