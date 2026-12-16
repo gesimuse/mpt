@@ -151,8 +151,11 @@ def _faces_ok(clip, n=8):
     from .recreate import _probe
     dur, good = _probe(clip) or 10, 0
     with tempfile.TemporaryDirectory() as tmp:
+        # No check: a clip with no video stream (a TikTok photo post comes down as sound only)
+        # made ffmpeg fail and killed the whole job (2026-12-16, rem-lena-...-8kti); it is
+        # simply not usable, and the next candidate is tried.
         subprocess.run(["ffmpeg", "-v", "error", "-i", str(clip), "-vf", f"fps={n / dur:.4f}", "-frames:v", str(n),
-                        f"{tmp}/%02d.jpg"], check=True)
+                        f"{tmp}/%02d.jpg"], check=False)
         frames = sorted(Path(tmp).glob("*.jpg"))
         for f in frames:
             img = cv2.imread(str(f))
