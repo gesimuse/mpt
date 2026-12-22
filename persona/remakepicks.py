@@ -121,7 +121,8 @@ def candidates(max_age_d=21, persona=None):
         for v in vids:
             age_h = (now - v["ts"]) / 3600
             # Any sound: trends ride trending sounds (2026-12-03, talkers dropped for trends).
-            if (v["id"] in used or not 1 <= age_h <= max_age_d * 24 or not 8 <= (v.get("duration") or 0) <= 15
+            # From 6s (2026-12-22): the sexier dance accounts the user found post 6-8s clips.
+            if (v["id"] in used or not 1 <= age_h <= max_age_d * 24 or not 6 <= (v.get("duration") or 0) <= 15
                     or v["views"] < max(PICK_MIN_VIEWS, 2 * med)):
                 continue
             out.append({**v, "account": h, "age_h": round(age_h, 1), "median": int(med),
