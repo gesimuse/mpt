@@ -875,6 +875,8 @@ function queueTalk(p, state, extra = null, force = false) {
   // Lena's day theme goes first and always (posted that same day); the rest wait their turn.
   const t0 = !isRoster(p) && !extra && p.talk_any !== false ? lenaTopic(state) : null;
   if (!extra && !force && !t0?.theme && state.queue.filter((q) => q.kind === "talk" || q.talk_remake).length >= 3) return `${p.slug}: talks already waiting`;
+  // Lena: one remake a day is enough (2026-12-22); days the laptop was off don't pile up more.
+  if (!extra && !isRoster(p) && state.queue.some((q) => q.talk_remake)) return `${p.slug}: a remake is already waiting`;
   let who = extra?.who || p.slug;
   if (isRoster(p) && !extra?.who) {
     const pool = (p.talkers?.length ? p.talkers : p.characters);
