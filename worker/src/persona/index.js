@@ -2428,7 +2428,10 @@ async function post(env, p, k) {
  */
 const LANES = {
   quick: { kernel: (env, p) => `${env.KAGGLE_USERNAME}/mpt-persona-quick-${p.slug}`, takes: (q) => !["recreate", "render"].includes(q.kind), max: 3 },
-  recreate: { kernel: (env, p) => `${env.KAGGLE_USERNAME}/mpt-persona-recreate-${p.slug}`, takes: (q) => q.kind === "recreate", max: 1 },
+  // Off (2026-12-22): a 🎭 remake is Viggle Remake, which only runs on the laptop (its own Wan2GP
+  // checkout and venv, insightface): on Kaggle every one failed ("No such file or directory:
+  // '/root/apps/Wan2GP-new/.venv/bin/python'"). Remakes wait for the laptop.
+  recreate: { kernel: (env, p) => `${env.KAGGLE_USERNAME}/mpt-persona-recreate-${p.slug}`, takes: () => false, max: 1 },
 };
 
 /** persona/faceswap.py's check of a 🎭 video: how much of it looks like her. */
